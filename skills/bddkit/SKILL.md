@@ -17,7 +17,7 @@ resources:
     app: { dsn: "postgres://app:${DB_PASS}@localhost/app" }
 ```
 
-A git worktree lacks the git-ignored `*.local` `.env` layers. Pass `--env-local-from <root of the main checkout>` (the first line of `git worktree list`) to `run`, `doctor`, `list`, `list-all` or `resource add`, or set `BDDKIT_ENV_LOCAL_FROM`. Run from the worktree root: the config's folder is looked up under that checkout by its path relative to the working directory.
+A git worktree lacks the git-ignored `*.local` `.env` layers. Pass `--env-local-from <root of the main checkout>` (the first line of `git worktree list`) to `run`, `doctor`, `list`, `list-all` or `resource add`, or set `BDDKIT_ENV_LOCAL_FROM`. Run from the worktree root: the config's folder is looked up under that checkout by its path relative to the working directory. The MCP tools below need neither.
 
 ## Writing steps
 
@@ -43,7 +43,15 @@ A git worktree lacks the git-ignored `*.local` `.env` layers. Pass `--env-local-
 
 ## MCP tools
 
-When MCP tools of a server named `bddkit` are available (`list_suites`, `list_scenarios`, `run`, `get_run`, `get_report`, `stop_run`: the local UI's MCP server, `bddkit ui mcp`), prefer them to the CLI for running suites and reading results: call `list_suites` first, `run` returns a run handle at once, `get_run` with `wait_seconds` waits for the end and lists the failed scenarios, `get_report` gives the report. The handle is `<project id>.<run id>`: pass it unchanged to `get_run`, `get_report`, `stop_run` and `get_artifact`, which need no `project` (a bare run id is refused). `list_suites`, `list_scenarios`, `run`, `check_suite`, `list_steps` and `list_runs` take an optional `project` (an id from `list_projects`, or the absolute path of the folder you work in); with several projects and none given they return an error that lists them. The CLI stays the way for everything else: `bddkit doctor`, `bddkit steps list`, and any run when those tools are absent or `run` is not offered (read mode).
+When MCP tools of a server named `bddkit` are available (`list_suites`, `list_scenarios`, `run`, `get_run`, `get_report`, `get_evidence`, `stop_run`: the local UI's MCP server, `bddkit ui mcp`), prefer them to the CLI for running suites and reading results. Call `list_suites` first.
+
+- `run`: in a client with the MCP Tasks extension it is one call that ends with what `get_run` answers (`tasks/cancel` stops the run). Otherwise it returns a run handle at once, and `get_run` with `wait_seconds` (at most 30) waits for the end, with the run's `position` while it goes. A queued run is reported as an error but exists: do not call `run` again for it.
+- A green run: read `checks` of `get_run`, what each finished scenario ran and asserted. A passed scenario with `assertions: 0` checked nothing; absent counts mean none were recorded, not zero.
+- A failure: `get_run` lists the failed scenarios, `get_report` gives the report. When it is too long, it comes as its index: ask for one `scenario`, or `detail: "steps"` (one line per step, no evidence bodies), then `get_evidence(run_id, scenario, step?, kind?)` for what a step recorded, and `get_artifact` for a file an evidence part names in `path`.
+
+The handle is `<project id>.<run id>`: pass it unchanged to `get_run`, `get_report`, `get_evidence`, `stop_run` and `get_artifact`, which need no `project` (a bare run id is refused). `list_suites`, `list_scenarios`, `run`, `check_suite`, `list_steps` and `list_runs` take an optional `project`: an id from `list_projects`, the absolute path of a registered project, or that of a git worktree of one. With several projects and none given they return an error that lists them. In a git worktree, pass its folder as `project` to every one of these, even with one project: without it they use the registered project's files, usually the main checkout's. The server finds the main checkout's `*.local` `.env` layers itself (a config folder with its own layers keeps them).
+
+The CLI stays the way for everything else: `bddkit doctor`, `bddkit steps list`, and any run when those tools are absent or `run` is not offered (read mode).
 
 ## More
 
