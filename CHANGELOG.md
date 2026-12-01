@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2](https://github.com/bddkit/bddkit/compare/v0.6.1...v0.6.2) - 2026-12-01
+
+### Added
+
+- *(upgrade)* --json report, plugins-only upgrade and rollback --check ([#322](https://github.com/bddkit/bddkit/pull/322))
+
+### Other
+
+- *(upgrade)* document the JSON report, plugins-only upgrade and rollback check ([#322](https://github.com/bddkit/bddkit/pull/322))
+- *(skill)* the second round of the UI's MCP tools ([#321](https://github.com/bddkit/bddkit/pull/321))
+
 ## [0.6.1](https://github.com/bddkit/bddkit/compare/v0.6.0...v0.6.1) - 2026-11-28
 
 ### Added
