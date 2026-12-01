@@ -89,7 +89,7 @@ enum Command {
     /// Find, install, update and remove plugins
     Plugin(PluginArgs),
     /// Replace bddkit and its plugins with another release, with a way back
-    Upgrade(UpgradeArgs),
+    Upgrade(upgrade::command::UpgradeArgs),
     /// Anonymous usage counts: what is decided, what was recorded, turn them on or off
     Telemetry(TelemetryCommandArgs),
     /// Print the version, and where to look next
@@ -134,41 +134,6 @@ struct RenderArgs {
     /// WebP quality for --embed-images lossy [default: 80]
     #[arg(long, value_name = "1-100", value_parser = clap::value_parser!(u8).range(1..=100), requires = "embed_artifacts")]
     embed_quality: Option<u8>,
-}
-
-#[derive(Args)]
-#[command(after_help = "Examples:
-  bddkit upgrade --check          what would change, changing nothing
-  bddkit upgrade                  to the latest release
-  bddkit upgrade --version 0.4.1  to a given release, older ones included
-  bddkit upgrade --rollback       back to the version the last upgrade replaced")]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "one bool per command-line switch"
-)]
-struct UpgradeArgs {
-    /// Show the plan, change nothing
-    #[arg(long, conflicts_with = "rollback")]
-    check: bool,
-    /// Upgrade to this release instead of the latest
-    #[arg(long = "version", value_name = "VERSION", conflicts_with = "rollback")]
-    target_version: Option<String>,
-    /// Restore the binary and lock files the last upgrade replaced
-    #[arg(long)]
-    rollback: bool,
-    /// Upgrade even when a plugin has no release for an ABI the new bddkit accepts, leaving it as it is
-    #[arg(long)]
-    force: bool,
-    /// Do not ask: required where there is no terminal
-    #[arg(long, short = 'y')]
-    yes: bool,
-    /// Only used to find the project's `.bddkit/` [default: $BDDKIT_CONFIG, else ./bddkit.yaml or ./bddkit.yml]
-    #[arg(long)]
-    config: Option<PathBuf>,
-    /// Use this directory only, skipping the shared, user and project layers
-    /// (overrides $BDDKIT_DIR)
-    #[arg(long = "bddkit-dir")]
-    bddkit_dir: Option<PathBuf>,
 }
 
 const LAYERS: [&str; 6] = [
@@ -419,51 +384,6 @@ fn telemetry_command(args: TelemetryCommandArgs) -> i32 {
             1
         }
     }
-}
-
-/// Every failure is exit 1, like `plugin`: nothing ran that a 2 would date.
-async fn upgrade_command(args: UpgradeArgs) -> Result<i32> {
-    let started = std::time::Instant::now();
-    let setting =
-        telemetry::command::Setting::discover(args.config.as_deref(), args.bddkit_dir.clone()).ok();
-    let mut note = telemetry::payload::UpgradeInfo::default();
-    let outcome: Result<i32> = async {
-        let resolved = config::resolve_config_path(args.config.as_deref())?;
-        let config_dir = match &resolved {
-            Some(resolved) => config_dir(&resolved.path).to_path_buf(),
-            None => PathBuf::from("."),
-        };
-        let bddkit_dir = args.bddkit_dir.clone();
-        let ctx =
-            plugin::manage::Context::new(dirs::Env::from_process(args.bddkit_dir), &config_dir)?;
-        upgrade::run(
-            &ctx,
-            &upgrade::Options {
-                check: args.check,
-                version: args.target_version,
-                rollback: args.rollback,
-                force: args.force,
-                yes: args.yes,
-                config: resolved.map(|resolved| resolved.path),
-                bddkit_dir,
-            },
-            &mut note,
-        )
-        .await
-    }
-    .await;
-    let code = outcome.unwrap_or_else(|error| {
-        eprintln!("error: {}", privacy::mask_text(&format!("{error:#}")));
-        1
-    });
-    let mut payload = telemetry::payload::Payload::new(
-        telemetry::payload::Command::Upgrade,
-        code,
-        started.elapsed(),
-    );
-    payload.upgrade = Some(note);
-    telemetry::command::record_if_on(setting.as_ref(), &payload).await;
-    Ok(code)
 }
 
 #[derive(Args)]
@@ -963,7 +883,7 @@ async fn main() {
         Command::Report(args) => (report_command(args).await, "nothing written"),
         Command::Resource(args) => (resource_command(args), "nothing listed"),
         Command::Plugin(args) => (plugin_command(args).await, "nothing changed"),
-        Command::Upgrade(args) => (upgrade_command(args).await, "nothing changed"),
+        Command::Upgrade(args) => (upgrade::command::run(args).await, "nothing changed"),
         Command::Telemetry(args) => (Ok(telemetry_command(args)), "nothing changed"),
         Command::External(args) => (external::run(&args).await, "nothing started"),
         Command::Version { json: true } => {

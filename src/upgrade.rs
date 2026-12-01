@@ -23,7 +23,15 @@ use std::process::Command;
 
 use crate::telemetry::payload::UpgradeInfo;
 
+pub mod command;
+mod report;
+mod rollback;
 mod stage;
+
+pub use report::Report;
+
+/// The `from` of a plugin the suite needs and no lock file has.
+const NOT_INSTALLED: &str = "not installed";
 
 const REPO: &str = "bddkit/bddkit";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -40,6 +48,8 @@ pub struct Options {
     pub rollback: bool,
     pub force: bool,
     pub yes: bool,
+    /// Print the report as JSON: nothing is asked and no text goes to stdout.
+    pub json: bool,
     /// The suite's config, found as `run` finds it; `None` means no suite.
     pub config: Option<PathBuf>,
     /// `--bddkit-dir`, forwarded so the staged binary reads the same locks.
@@ -95,11 +105,41 @@ struct Move {
     to: String,
 }
 
+/// An entry and why it stops the upgrade.
+struct Row {
+    what: String,
+    reason: String,
+}
+
+impl Row {
+    fn new(what: &str, reason: impl std::fmt::Display) -> Self {
+        Self {
+            what: what.to_string(),
+            reason: reason.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for Row {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.what, self.reason)
+    }
+}
+
+/// What was proven about the binary being replaced, and where it lives.
+struct Install {
+    exe: PathBuf,
+    managed: PathBuf,
+    previous: PathBuf,
+    receipt_path: PathBuf,
+    receipt: Receipt,
+}
+
 #[derive(Default)]
 struct Plan {
     moves: Vec<Move>,
     /// Writable entries with no release within the staged binary's ABI range.
-    blocked: Vec<String>,
+    blocked: Vec<Row>,
     /// Hand-written and project-layer entries: listed, never changed.
     left: Vec<String>,
 }
@@ -107,14 +147,16 @@ struct Plan {
 /// Removes the staging directory always, and the plugin directories this run
 /// created unless the switch began — until then nothing may outlive a failure.
 struct Cleanup {
-    staging: PathBuf,
+    staging: Option<PathBuf>,
     created: Vec<PathBuf>,
     keep_created: bool,
 }
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.staging);
+        if let Some(staging) = &self.staging {
+            let _ = std::fs::remove_dir_all(staging);
+        }
         if !self.keep_created {
             for lib in &self.created {
                 let _ = manage::remove_version_dir(lib);
@@ -193,24 +235,35 @@ fn place(src: &Path, target: &Path) -> Result<()> {
 /// `run_inner`, and what telemetry may say about how it went. The result is
 /// `failed` unless the command named it: a refusal is not a failure, and a
 /// rollback is not a plain success.
-pub async fn run(ctx: &Context, opts: &Options, note: &mut UpgradeInfo) -> Result<i32> {
+pub async fn run(
+    ctx: &Context,
+    opts: &Options,
+    note: &mut UpgradeInfo,
+    report: &mut Report,
+) -> Result<i32> {
     note.from = CURRENT;
     note.check = opts.check;
     note.result = "failed";
-    let outcome = run_inner(ctx, opts, note).await;
+    let outcome = run_inner(ctx, opts, note, report).await;
     if outcome.is_ok() && note.result == "failed" {
         note.result = "ok";
     }
     outcome
 }
 
-async fn run_inner(ctx: &Context, opts: &Options, note: &mut UpgradeInfo) -> Result<i32> {
+async fn run_inner(
+    ctx: &Context,
+    opts: &Options,
+    note: &mut UpgradeInfo,
+    report: &mut Report,
+) -> Result<i32> {
     let data = dirs::user_data(ctx.os, &ctx.env)
         .context("no user data directory (HOME / LOCALAPPDATA unset)")?;
     let receipt_path = data.join("install.json");
     let exe = canonical(&std::env::current_exe().context("cannot tell which binary is running")?);
     let Some(receipt) = read_receipt(&receipt_path)? else {
         note.result = "refused";
+        report.not_ours(&exe);
         return Err(refusal(&exe));
     };
     let managed = canonical(&receipt.path);
@@ -220,39 +273,81 @@ async fn run_inner(ctx: &Context, opts: &Options, note: &mut UpgradeInfo) -> Res
     let is_previous = exe == canonical(&previous.join(BINARY));
     if exe != managed && !(opts.rollback && is_previous) {
         note.result = "refused";
+        report.not_ours(&exe);
         return Err(refusal(&exe));
     }
+    let install = Install {
+        exe,
+        managed,
+        previous,
+        receipt_path,
+        receipt,
+    };
     if opts.rollback {
-        let outcome = rollback(&receipt_path, receipt, &managed, &previous);
-        if outcome.is_ok() {
+        let outcome = rollback::run(ctx, opts, &install, report);
+        if outcome.is_ok() && report.changed {
             note.result = "rolled_back";
         }
         return outcome;
     }
-    if !opts.check && !opts.yes && !std::io::stdin().is_terminal() {
-        bail!("there is no terminal to confirm on: pass --yes, or --check to see the plan only");
+    if !opts.check && !opts.yes && (opts.json || !std::io::stdin().is_terminal()) {
+        bail!(if opts.json {
+            "--json asks nothing: pass --yes, or --check to see the plan only"
+        } else {
+            "there is no terminal to confirm on: pass --yes, or --check to see the plan only"
+        });
     }
+    match stage::target_version(ctx, opts).await? {
+        stage::Resolved::Release(version) => {
+            upgrade_core(ctx, opts, note, report, install, &version).await
+        }
+        stage::Resolved::Current(why) => {
+            if !opts.json {
+                println!("{why}");
+            }
+            plugins_only(ctx, opts, note, report, install).await
+        }
+        stage::Resolved::Pinned(why) => {
+            if !opts.json {
+                println!("{why}");
+            }
+            Ok(0)
+        }
+    }
+}
 
-    let Some(version) = stage::target_version(ctx, opts).await? else {
-        return Ok(0);
-    };
-
+/// The release is newer: replace the binary and, when the plugin ABI changes,
+/// every plugin, in one transaction.
+async fn upgrade_core(
+    ctx: &Context,
+    opts: &Options,
+    note: &mut UpgradeInfo,
+    report: &mut Report,
+    install: Install,
+    version: &str,
+) -> Result<i32> {
+    let Install {
+        exe,
+        managed,
+        previous,
+        receipt_path,
+        receipt,
+    } = install;
     let bin_dir = managed
         .parent()
         .context("the installed binary has no directory")?;
     let (staging, not_writable) = stage::staging_dir(opts, bin_dir)?;
     let mut cleanup = Cleanup {
-        staging: staging.clone(),
+        staging: Some(staging.clone()),
         created: Vec::new(),
         keep_created: false,
     };
 
     let host = install::host_target()?;
-    let download =
-        install::download(&ctx.client, &ctx.sources.github, REPO, &version, host).await?;
+    let download = install::download(&ctx.client, &ctx.sources.github, REPO, version, host).await?;
     let staged = install::extract_binary(&download.bytes, &download.asset, &staging)?;
     let info = staged_info(&staged)?;
-    stage::verify_release(&info, &version, host)?;
+    stage::verify_release(&info, version, host)?;
 
     // A version is named only once the release holding it has been downloaded
     // and has said so itself: what was typed after `--version` is text.
@@ -260,23 +355,34 @@ async fn run_inner(ctx: &Context, opts: &Options, note: &mut UpgradeInfo) -> Res
     let abi_changes = info.plugin_abi != crate::plugin::abi::ABI_VERSION;
     note.abi_changed = abi_changes;
     let mut plan = if abi_changes {
-        plan_plugins(ctx, info.abis()).await?
+        plan_plugins(ctx, info.abis(), false).await?
     } else {
         Plan::default()
     };
     plan_needed(ctx, opts, &staged, info.abis(), &mut plan).await?;
     note.plugins_left = plan.left.len() as u64;
     note.plugins_refused = plan.blocked.len() as u64;
-    print_plan(&version, &info, abi_changes, &plan);
+    report.plan(Some((CURRENT, &info.version)), &plan);
+    if !opts.json {
+        print_plan(version, &info, abi_changes, &plan);
+    }
     if !plan.blocked.is_empty() && !opts.force {
         note.result = "refused";
-        return Err(blocked_refusal(&plan, &info));
+        return Err(blocked_refusal(&plan, &info.abis()));
     }
     if let Some(dir) = not_writable {
-        println!(
+        let reason = format!(
             "the upgrade itself would be refused: {} is not writable by this user",
             dir.display()
         );
+        if !opts.json {
+            println!("{reason}");
+        }
+        report.refusals.push(report::Refusal {
+            what: dir.display().to_string(),
+            reason,
+            command: None,
+        });
     }
     if opts.check {
         return Ok(0);
@@ -293,16 +399,10 @@ async fn run_inner(ctx: &Context, opts: &Options, note: &mut UpgradeInfo) -> Res
 
     let locks = distinct_locks(&fetched);
     note.plugins_refused += refused.len() as u64;
-    backup(&exe, &previous, &locks, &version)?;
+    backup(&exe, &previous, &locks, version)?;
+    report.changed = true;
     cleanup.keep_created = true;
-    let switched = switch(
-        &staged,
-        &managed,
-        &receipt_path,
-        receipt,
-        &version,
-        &fetched,
-    );
+    let switched = switch(&staged, &managed, &receipt_path, receipt, version, &fetched);
     if let Err(error) = switched {
         bail!(
             "{error:#}\nthe switch stopped halfway; `bddkit upgrade --rollback` restores the previous binary and lock files ({} backed up)",
@@ -311,16 +411,91 @@ async fn run_inner(ctx: &Context, opts: &Options, note: &mut UpgradeInfo) -> Res
     }
 
     note.plugins_switched = fetched.len() as u64;
-    report_switch(ctx, &version, &fetched, &refused);
+    report.applied(&fetched, &refused);
+    if !opts.json {
+        report_switch(ctx, Some(version), &fetched, &refused);
+    }
     Ok(0)
 }
 
-/// The refusal for plugins with no release for the new plugin ABI.
-fn blocked_refusal(plan: &Plan, info: &Info) -> anyhow::Error {
+/// The binary is already the latest: move every plugin bddkit installed to its
+/// newest release within the ABI range THIS binary loads, in the same
+/// transaction and with the same backups as an upgrade, so `--rollback`
+/// restores it. Nothing is replaced and nothing is downloaded for the binary:
+/// the running one is the judge of the new plugins.
+async fn plugins_only(
+    ctx: &Context,
+    opts: &Options,
+    note: &mut UpgradeInfo,
+    report: &mut Report,
+    install: Install,
+) -> Result<i32> {
+    let abis = crate::plugin::abi::ABI_MIN..=crate::plugin::abi::ABI_VERSION;
+    let mut plan = plan_plugins(ctx, abis.clone(), true).await?;
+    plan_needed(ctx, opts, &install.exe, abis.clone(), &mut plan).await?;
+    note.plugins_left = plan.left.len() as u64;
+    note.plugins_refused = plan.blocked.len() as u64;
+    report.plan(None, &plan);
+    if !opts.json {
+        print_rows(&abis, &plan);
+    }
+    if !plan.blocked.is_empty() && !opts.force {
+        note.result = "refused";
+        return Err(blocked_refusal(&plan, &abis));
+    }
+    // Nothing to move is nothing to back up: a backup now would replace the
+    // one an earlier upgrade left, and with it that upgrade's rollback.
+    if opts.check || plan.moves.is_empty() {
+        return Ok(0);
+    }
+    if !opts.yes && !confirm("Upgrade the plugins?")? {
+        println!("nothing was changed");
+        note.result = "refused";
+        return Ok(0);
+    }
+    preflight(ctx, &plan, &install.previous, &install.receipt_path)?;
+    let mut cleanup = Cleanup {
+        staging: None,
+        created: Vec::new(),
+        keep_created: false,
+    };
+    let (fetched, refused) =
+        stage::fetch_moves(ctx, opts, &plan, &install.exe, &mut cleanup).await?;
+    note.plugins_refused += refused.len() as u64;
+    if fetched.is_empty() {
+        // Everything was refused (`--force`): say so, there is no switch to report.
+        report.plugins.clear();
+        report.applied(&fetched, &refused);
+        report.changed = false;
+        if !opts.json {
+            report_switch(ctx, None, &fetched, &refused);
+        }
+        return Ok(0);
+    }
+    let locks = distinct_locks(&fetched);
+    backup(&install.exe, &install.previous, &locks, CURRENT)?;
+    report.changed = true;
+    cleanup.keep_created = true;
+    if let Err(error) = switch_plugins(&fetched) {
+        bail!(
+            "{error:#}\nthe switch stopped halfway; `bddkit upgrade --rollback` restores the lock files ({} backed up)",
+            locks.len()
+        );
+    }
+    note.plugins_switched = fetched.len() as u64;
+    report.applied(&fetched, &refused);
+    if !opts.json {
+        report_switch(ctx, None, &fetched, &refused);
+    }
+    Ok(0)
+}
+
+/// The refusal for plugins with no release for the plugin ABI.
+fn blocked_refusal(plan: &Plan, abis: &RangeInclusive<u32>) -> anyhow::Error {
     anyhow::anyhow!(
         "nothing was changed: {} plugin(s) have no release for plugin ABI {}; --force upgrades anyway and leaves them",
         plan.blocked.len(),
-        install::abi_label(&info.abis())
+        install::abi_label(abis)
     )
 }
 
@@ -336,8 +511,15 @@ fn distinct_locks(fetched: &[(&Move, Fetched)]) -> Vec<PathBuf> {
 }
 
 /// What the switch did: the binary, what `--force` left, each plugin moved.
-fn report_switch(ctx: &Context, version: &str, fetched: &[(&Move, Fetched)], refused: &[String]) {
-    println!("bddkit {CURRENT} → {version}");
+fn report_switch(
+    ctx: &Context,
+    version: Option<&str>,
+    fetched: &[(&Move, Fetched)],
+    refused: &[Row],
+) {
+    if let Some(version) = version {
+        println!("bddkit {CURRENT} → {version}");
+    }
     for row in refused {
         println!("left as it is: {row}");
     }
@@ -456,7 +638,14 @@ fn check_with_staged(staged: &Path, name: &str, lib: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn plan_plugins(ctx: &Context, abis: RangeInclusive<u32>) -> Result<Plan> {
+/// `current_host`: the binary that will load the plugins is the one running,
+/// so a plugin already at its newest release loads as it is, one with no
+/// release in range stays where it is, and nothing is ever moved backwards.
+async fn plan_plugins(
+    ctx: &Context,
+    abis: RangeInclusive<u32>,
+    current_host: bool,
+) -> Result<Plan> {
     // A dead index costs only the shortcut: each plugin is then asked directly.
     let index = install::fetch_index(&ctx.client, &ctx.sources)
         .await
@@ -491,6 +680,7 @@ async fn plan_plugins(ctx: &Context, abis: RangeInclusive<u32>) -> Result<Plan> 
                 // when the index or the release itself says it was built for
                 // an ABI within it, otherwise the plugin has not published
                 // one, and the new binary would refuse it at load.
+                Ok(Ok(to)) if current_host && (&to == from || older(&to, from)) => {}
                 Ok(Ok(to)) if &to == from => {
                     // A non-empty index map only ever yields a release under an
                     // in-range key, so the index alone vouches for it.
@@ -501,9 +691,12 @@ async fn plan_plugins(ctx: &Context, abis: RangeInclusive<u32>) -> Result<Plan> 
                             Ok(Some(declared)) if abis.contains(&declared)
                         );
                     if !(indexed_for || declared_for) {
-                        plan.blocked.push(format!(
-                            "{row}: {from} is its newest release and was not built for ABI {}",
-                            install::abi_label(&abis)
+                        plan.blocked.push(Row::new(
+                            &row,
+                            format!(
+                                "{from} is its newest release and was not built for ABI {}",
+                                install::abi_label(&abis)
+                            ),
                         ));
                     }
                 }
@@ -514,8 +707,9 @@ async fn plan_plugins(ctx: &Context, abis: RangeInclusive<u32>) -> Result<Plan> 
                     from: from.clone(),
                     to,
                 }),
-                Ok(Err(why)) => plan.blocked.push(format!("{row}: {why}")),
-                Err(error) => plan.blocked.push(format!("{row}: {error:#}")),
+                Ok(Err(why)) if current_host => plan.left.push(format!("{row}: {why}")),
+                Ok(Err(why)) => plan.blocked.push(Row::new(&row, why)),
+                Err(error) => plan.blocked.push(Row::new(&row, format!("{error:#}"))),
             }
         }
     }
@@ -618,11 +812,11 @@ async fn plan_needed(
                 target: target.clone(),
                 name: plugin.name,
                 repo: plugin.repo,
-                from: "not installed".to_string(),
+                from: NOT_INSTALLED.to_string(),
                 to,
             }),
-            Ok(Err(why)) => plan.blocked.push(format!("{row}: {why}")),
-            Err(error) => plan.blocked.push(format!("{row}: {error:#}")),
+            Ok(Err(why)) => plan.blocked.push(Row::new(&row, why)),
+            Err(error) => plan.blocked.push(Row::new(&row, format!("{error:#}"))),
         }
     }
     Ok(())
@@ -638,6 +832,10 @@ fn print_plan(version: &str, info: &Info, abi_changes: bool, plan: &Plan) {
             "the plugin ABI is unchanged: installed plugins are left alone (`bddkit plugin update` moves them)"
         );
     }
+    print_rows(&info.abis(), plan);
+}
+
+fn print_rows(abis: &RangeInclusive<u32>, plan: &Plan) {
     for planned in &plan.moves {
         println!(
             "  {} {} → {} ({})",
@@ -645,10 +843,7 @@ fn print_plan(version: &str, info: &Info, abi_changes: bool, plan: &Plan) {
         );
     }
     for row in &plan.blocked {
-        println!(
-            "  no release for ABI {}: {row}",
-            install::abi_label(&info.abis())
-        );
+        println!("  no release for ABI {}: {row}", install::abi_label(abis));
     }
     for row in &plan.left {
         println!("  left as it is: {row}");
@@ -723,6 +918,18 @@ fn switch(
     fetched: &[(&Move, Fetched)],
 ) -> Result<()> {
     swap(staged, managed)?;
+    switch_plugins(fetched)?;
+    write_json(
+        receipt_path,
+        &Receipt {
+            version: version.to_string(),
+            ..receipt
+        },
+    )
+}
+
+/// Points each lock file at the version that was fetched for it.
+fn switch_plugins(fetched: &[(&Move, Fetched)]) -> Result<()> {
     for (planned, got) in fetched {
         let record = Context::record(
             &planned.target,
@@ -733,146 +940,8 @@ fn switch(
         )?;
         lock::upsert(&planned.target.lock, &record)?;
     }
-    write_json(
-        receipt_path,
-        &Receipt {
-            version: version.to_string(),
-            ..receipt
-        },
-    )
-}
-
-fn rollback(receipt_path: &Path, receipt: Receipt, managed: &Path, previous: &Path) -> Result<i32> {
-    let record = previous.join("pending.json");
-    let kept = previous.join(BINARY);
-    let Ok(raw) = std::fs::read_to_string(&record) else {
-        bail!("nothing to roll back: no upgrade has been made, or it was already rolled back");
-    };
-    let pending: Pending = serde_json::from_str(&raw)
-        .with_context(|| format!("failed to parse {}", record.display()))?;
-    place(&kept, managed)?;
-    let mut report: Vec<String> = Vec::new();
-    for lock in &pending.locks {
-        match std::fs::rename(sibling_of_backup(lock), lock) {
-            Ok(()) => report.push(format!("restored {}", lock.display())),
-            // Restored by an earlier attempt that stopped later on, or lost:
-            // a retry must be able to finish, and the output must not claim
-            // a restore that did not happen.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                report.push(format!("{}: no backup left, unchanged", lock.display()));
-            }
-            Err(e) => {
-                return Err(e).with_context(|| format!("failed to restore {}", lock.display()));
-            }
-        }
-    }
-    write_json(
-        receipt_path,
-        &Receipt {
-            version: pending.from.clone(),
-            ..receipt
-        },
-    )?;
-    let _ = std::fs::remove_dir_all(previous);
-    println!("bddkit {} → {}", pending.to, pending.from);
-    for line in report {
-        println!("{line}");
-    }
-    if !pending.locks.is_empty() {
-        println!(
-            "lock files are back as they were before the upgrade, including any change made to them since"
-        );
-    }
-    Ok(0)
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("bddkit-upgrade-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        dir
-    }
-
-    #[test]
-    fn releases_are_compared_by_their_numeric_parts() {
-        assert!(older("0.3.9", "0.3.10"));
-        assert!(older("0.9.0", "1.0.0"));
-        assert!(!older("1.0.0", "1.0.0"));
-        assert!(!older("1.0.1", "1.0.0"));
-        assert!(
-            !older("1.0.0-rc.1", "1.0.0"),
-            "a pre-release suffix is ignored"
-        );
-        assert!(
-            !older("nightly", "1.0.0"),
-            "what does not parse is not older"
-        );
-    }
-
-    #[test]
-    fn a_failed_backup_leaves_the_previous_upgrade_as_it_was() {
-        let dir = temp("backup");
-        let previous = dir.join("previous");
-        std::fs::create_dir_all(&previous).expect("mkdir");
-        let exe = dir.join("bddkit");
-        std::fs::write(&exe, "new").expect("exe");
-        // The record and binary of an earlier upgrade, and one lock backup.
-        let lock = dir.join("plugins.yaml");
-        std::fs::write(sibling_of_backup(&lock), "old lock").expect("backup");
-        std::fs::write(previous.join(BINARY), "old binary").expect("kept");
-        write_json(
-            &previous.join("pending.json"),
-            &Pending {
-                from: "1".into(),
-                to: "2".into(),
-                locks: vec![lock.clone()],
-            },
-        )
-        .expect("record");
-        // A directory where the new copy must go makes the copy fail.
-        std::fs::create_dir(previous.join(format!("{BINARY}.new"))).expect("blocker");
-
-        let error = backup(&exe, &previous, &[], "3").expect_err("the copy fails");
-        assert!(
-            format!("{error:#}").contains("failed to back up"),
-            "{error:#}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(previous.join(BINARY)).unwrap(),
-            "old binary"
-        );
-        assert_eq!(
-            std::fs::read_to_string(sibling_of_backup(&lock)).unwrap(),
-            "old lock"
-        );
-        let record: Pending =
-            serde_json::from_str(&std::fs::read_to_string(previous.join("pending.json")).unwrap())
-                .unwrap();
-        assert_eq!(record.to, "2");
-    }
-
-    #[test]
-    fn a_lock_backed_up_twice_keeps_the_newer_backup() {
-        let dir = temp("backup-twice");
-        let previous = dir.join("previous");
-        let exe = dir.join("bddkit");
-        std::fs::write(&exe, "bin").expect("exe");
-        let lock = dir.join("plugins.yaml");
-
-        std::fs::write(&lock, "first").expect("lock");
-        backup(&exe, &previous, std::slice::from_ref(&lock), "2").expect("first backup");
-        std::fs::write(&lock, "second").expect("lock");
-        backup(&exe, &previous, std::slice::from_ref(&lock), "3").expect("second backup");
-
-        assert_eq!(
-            std::fs::read_to_string(sibling_of_backup(&lock)).unwrap(),
-            "second"
-        );
-        assert!(!previous.join(format!("{BINARY}.new")).exists());
-    }
-}
+mod tests;

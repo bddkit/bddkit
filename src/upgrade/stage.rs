@@ -2,14 +2,23 @@
 //! the plugin versions that go with it.
 
 use super::{
-    CURRENT, Cleanup, Info, Move, Options, Plan, REPO, check_with_staged, install, manage,
+    CURRENT, Cleanup, Info, Move, Options, Plan, REPO, Row, check_with_staged, install, manage,
 };
 use crate::plugin::manage::{Context, Fetched};
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 
-/// The release to upgrade to. `None`: there is nothing to do, and it said so.
-pub(super) async fn target_version(ctx: &Context, opts: &Options) -> Result<Option<String>> {
+/// What `upgrade` was asked for, once the release is known.
+pub(super) enum Resolved {
+    /// A release to move the binary to.
+    Release(String),
+    /// The binary is the latest (or ahead of it): only plugins can move.
+    Current(String),
+    /// A version was named and it is the one installed: nothing to do.
+    Pinned(String),
+}
+
+pub(super) async fn target_version(ctx: &Context, opts: &Options) -> Result<Resolved> {
     let github = &ctx.sources.github;
     let version = match &opts.version {
         Some(version) => {
@@ -20,16 +29,20 @@ pub(super) async fn target_version(ctx: &Context, opts: &Options) -> Result<Opti
         None => install::latest_version(&ctx.client, github, REPO).await?,
     };
     if version == CURRENT {
-        println!("bddkit {CURRENT} is already the version installed");
-        return Ok(None);
+        let why = format!("bddkit {CURRENT} is already the version installed");
+        // A named version is a pin, not a request to refresh the plugins.
+        return Ok(if opts.version.is_some() {
+            Resolved::Pinned(why)
+        } else {
+            Resolved::Current(why)
+        });
     }
     if opts.version.is_none() && super::older(&version, CURRENT) {
-        println!(
+        return Ok(Resolved::Current(format!(
             "the latest release ({version}) is older than the installed {CURRENT}: --version {version} downgrades"
-        );
-        return Ok(None);
+        )));
     }
-    Ok(Some(version))
+    Ok(Resolved::Release(version))
 }
 
 /// Beside the binary rather than in the temp directory: the final rename
@@ -89,9 +102,9 @@ pub(super) async fn fetch_moves<'a>(
     plan: &'a Plan,
     staged: &Path,
     cleanup: &mut Cleanup,
-) -> Result<(Vec<(&'a Move, Fetched)>, Vec<String>)> {
+) -> Result<(Vec<(&'a Move, Fetched)>, Vec<Row>)> {
     let mut fetched: Vec<(&Move, Fetched)> = Vec::new();
-    let mut refused: Vec<String> = Vec::new();
+    let mut refused: Vec<Row> = Vec::new();
     let mut seen: std::collections::HashMap<PathBuf, Option<Fetched>> =
         std::collections::HashMap::default();
     for planned in &plan.moves {
@@ -99,9 +112,9 @@ pub(super) async fn fetch_moves<'a>(
         if let Some(known) = seen.get(&dir) {
             match known {
                 Some(got) => fetched.push((planned, got.clone())),
-                None => refused.push(format!(
-                    "{} ({}): refused above",
-                    planned.name, planned.target.label
+                None => refused.push(Row::new(
+                    &format!("{} ({})", planned.name, planned.target.label),
+                    "refused above",
                 )),
             }
             continue;
@@ -121,9 +134,9 @@ pub(super) async fn fetch_moves<'a>(
             }
             cleanup.created.pop();
             let _ = manage::remove_version_dir(&got.lib_path);
-            refused.push(format!(
-                "{} ({}): {error:#}",
-                planned.name, planned.target.label
+            refused.push(Row::new(
+                &format!("{} ({})", planned.name, planned.target.label),
+                format!("{error:#}"),
             ));
             seen.insert(dir, None);
             continue;
