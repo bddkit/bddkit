@@ -21,6 +21,7 @@ mod telemetry;
 mod ui_install;
 mod update_remove;
 mod upgrade;
+mod upgrade_json;
 mod upgrade_needs;
 mod upgrade_rollback;
 

@@ -73,7 +73,7 @@ An entry with `other: true` and neither `from` nor `layer` is a name that was as
 
 ## `upgrade`
 
-The common fields and `upgrade`: `from` (the running version), `to` (the version, only once the release holding it has been downloaded and has said so itself; absent otherwise), `abi_changed`, `plugins_switched`, `plugins_refused` (no release within the new binary's ABI range, or refused by the new binary), `plugins_left` (hand-written and project entries, listed and never changed), `result` (`ok`, `refused`, `failed`, `rolled_back`) and `check` (`--check`).
+The common fields and `upgrade`: `from` (the running version), `to` (the version, only once the release holding it has been downloaded and has said so itself; absent otherwise), `abi_changed`, `plugins_switched`, `plugins_refused` (no release within the new binary's ABI range, or refused by the new binary; when the binary is already the latest and only plugins move, the running binary is the one that refuses), `plugins_left` (hand-written and project entries, listed and never changed; in that case also a plugin with no release in range, which stays where it is), `result` (`ok`, `refused`, `failed`, `rolled_back`) and `check` (`--check`).
 
 ## `init`
 
