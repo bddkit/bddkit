@@ -63,3 +63,9 @@ plugin:
     abi:
       "3": 0.1.1
       "4": 0.2.0
+  - name: vault
+    repo: bddkit/bddkit-vault
+    groups: [vault]
+    description: HashiCorp Vault and OpenBao secrets as a resource group
+    abi:
+      "5": 0.1.0
