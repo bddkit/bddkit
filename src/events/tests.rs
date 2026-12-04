@@ -125,6 +125,185 @@ fn a_backlog_is_written_in_bounded_batches() {
     );
 }
 
+/// A world whose trace writes into a fresh sink, with one step in flight:
+/// what the three `debug` steps meet. `events.finish` closes the stream, and
+/// the sink's lines are then `step_started` and whatever the step recorded.
+fn showing(redactor: Redactor) -> (crate::world::World, Sink, Events) {
+    let sink = Sink::default();
+    let events = Events::start(sink.clone());
+    let mut world = crate::world::World::new(
+        Arc::new(crate::unique::Generator::new()),
+        None,
+        crate::options::Options::default(),
+        Artifacts::for_test(),
+    );
+    world.trace = Trace {
+        events: Some(events.clone()),
+        file: "a.feature".into(),
+        ..Trace::off()
+    };
+    world.set_redactor(redactor);
+    world.trace.step_started(
+        "Given ",
+        "s",
+        Origin {
+            line: 3,
+            index: None,
+            comment: None,
+        },
+        Path::new("a.feature"),
+        Vec::new(),
+        None,
+    );
+    (world, sink, events)
+}
+
+/// The `evidence` line of a stream that holds exactly one.
+fn only_evidence(sink: &Sink) -> Value {
+    let lines = sink.lines();
+    let found: Vec<_> = lines
+        .iter()
+        .filter(|line| line["type"] == "evidence")
+        .collect();
+    assert_eq!(found.len(), 1, "{lines:?}");
+    found[0].clone()
+}
+
+#[test]
+fn show_all_variables_records_every_line_it_printed_as_evidence_of_its_step() {
+    let (mut world, sink, events) = showing(Redactor::disabled());
+    world.vars.set("order", "ord-7f3a91".to_string());
+    crate::steps::debug::show_all_variables(&world).expect("prints");
+    events.finish(json!({"exit": 0})).expect("finish");
+
+    let evidence = only_evidence(&sink);
+    assert_eq!(evidence["file"], "a.feature");
+    assert_eq!(evidence["scenario"], 0);
+    assert_eq!(evidence["step"], 0, "the step in flight");
+    assert_eq!(evidence["group"], "debug");
+    assert_eq!(evidence["kind"], "text");
+    assert_eq!(
+        evidence["content"],
+        "=== All variables ===\norder: ord-7f3a91"
+    );
+    assert!(
+        evidence.get("resource").is_none(),
+        "the host has no instance"
+    );
+}
+
+#[test]
+fn show_variable_records_the_line_it_printed_as_evidence_of_its_step() {
+    let (mut world, sink, events) = showing(Redactor::disabled());
+    world.vars.set("order", "ord-7f3a91".to_string());
+    crate::steps::debug::show_variable(&world, "order").expect("prints");
+    events.finish(json!({"exit": 0})).expect("finish");
+
+    let evidence = only_evidence(&sink);
+    assert_eq!(evidence["step"], 0);
+    assert_eq!(evidence["kind"], "text");
+    assert_eq!(evidence["content"], "order: ord-7f3a91");
+}
+
+#[test]
+fn print_table_records_the_grid_it_printed_as_evidence_of_its_step() {
+    let (world, sink, events) = showing(Redactor::disabled());
+    let table = vec![
+        vec!["order".to_string(), "status".to_string()],
+        vec!["ord-1".to_string(), "paid".to_string()],
+    ];
+    crate::steps::debug::print_table(&world, Some(&table)).expect("prints");
+    events.finish(json!({"exit": 0})).expect("finish");
+
+    let evidence = only_evidence(&sink);
+    assert_eq!(evidence["step"], 0);
+    assert_eq!(evidence["kind"], "text");
+    assert_eq!(
+        evidence["content"],
+        "| order | status |\n| ord-1 | paid   |"
+    );
+}
+
+/// The exception of section 9.1: these three steps are a tester asking to be
+/// shown a value, so they record without `--evidence` — and nothing else does.
+#[test]
+fn a_debug_step_records_with_no_evidence_source_and_no_other_evidence_does() {
+    let (mut world, sink, events) = showing(Redactor::disabled());
+    assert!(!world.trace.evidence_on(), "no source is active");
+    world.vars.set("order", "ord-7f3a91".to_string());
+    crate::steps::debug::show_variable(&world, "order").expect("prints");
+    world.trace.attempt(1, "not yet");
+    let statement = json!({"sql": "select 1", "binds": [], "duration_us": 0});
+    let statement = SqlDiagnostic::from_plugin(&statement, "main").expect("its shape");
+    world.trace.sql_in("db", &statement, None);
+    events.finish(json!({"exit": 0})).expect("finish");
+
+    let kinds: Vec<_> = sink
+        .lines()
+        .iter()
+        .map(|line| line["type"].as_str().expect("type").to_owned())
+        .collect();
+    assert_eq!(kinds, ["step_started", "evidence", "run_finished"]);
+}
+
+#[test]
+fn a_debug_step_records_nothing_without_a_stream() {
+    let (mut world, sink, events) = showing(Redactor::disabled());
+    world.trace = Trace::off();
+    world.vars.set("order", "ord-7f3a91".to_string());
+    crate::steps::debug::show_all_variables(&world).expect("prints");
+    events.finish(json!({"exit": 0})).expect("finish");
+
+    let kinds: Vec<_> = sink
+        .lines()
+        .iter()
+        .map(|line| line["type"].as_str().expect("type").to_owned())
+        .collect();
+    assert_eq!(kinds, ["step_started", "run_finished"]);
+}
+
+/// The size rule of section 9.3: long text is a file under the artifact root,
+/// referenced at the top level of the event, never a 16 KiB line in the stream.
+#[test]
+fn text_over_the_inline_limit_is_written_to_a_file_and_referenced() {
+    let dir = std::env::temp_dir().join(format!("bddkit-printed-{}", std::process::id()));
+    let (mut world, sink, events) = showing(Redactor::disabled());
+    world.artifacts = Arc::new(Artifacts::new(Some(dir.clone()), "r1").expect("resolves"));
+    world.vars.set("long", "x".repeat(INLINE_LIMIT));
+    crate::steps::debug::show_variable(&world, "long").expect("prints");
+    events.finish(json!({"exit": 0})).expect("finish");
+
+    let evidence = only_evidence(&sink);
+    assert!(evidence.get("content").is_none(), "{evidence}");
+    assert_eq!(evidence["media_type"], "text/plain");
+    let size = "long: ".len() + INLINE_LIMIT;
+    assert_eq!(evidence["size"], size);
+    let path = evidence["path"].as_str().expect("a root-relative path");
+    let written = std::fs::read_to_string(dir.join(path)).expect("the file is complete");
+    std::fs::remove_dir_all(&dir).expect("cleans up after itself");
+    assert_eq!(written.len(), size);
+}
+
+#[test]
+fn a_sensitive_value_is_masked_in_the_event_as_it_is_on_stderr() {
+    let redactor = Redactor::new(
+        &crate::privacy::Privacy::default(),
+        crate::privacy::Secrets::new(crate::privacy::DEFAULT_MIN_LENGTH),
+    );
+    let (mut world, sink, events) = showing(redactor);
+    world
+        .vars
+        .set("secret_pin", "pin-secret-value-1".to_string());
+    crate::steps::debug::show_all_variables(&world).expect("prints");
+    events.finish(json!({"exit": 0})).expect("finish");
+
+    let content = only_evidence(&sink)["content"]
+        .as_str()
+        .expect("text")
+        .to_owned();
+    assert_eq!(content, "=== All variables ===\nsecret_pin: ***");
+}
+
 /// One failed scenario whose step ran a statement, its evidence deferred;
 /// the types of the lines written once the scenario finished.
 fn deferred_scenario(interrupted: bool) -> Vec<Value> {

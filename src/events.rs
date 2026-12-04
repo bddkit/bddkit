@@ -753,6 +753,24 @@ impl Trace {
 /// the same limit to what it returns.
 pub(crate) const INLINE_LIMIT: usize = 16 * 1024;
 
+/// A reference to masked text written under the artifact root. A file that
+/// cannot be written leaves the head of the text inline, marked, rather than
+/// a long body in the event.
+fn written(artifacts: &Artifacts, masked: &str, file_name: &str) -> Value {
+    match artifacts.write(file_name, masked.as_bytes()) {
+        Ok(path) => {
+            json!({"path": path, "size": masked.len(), "media_type": media_type(file_name)})
+        }
+        Err(error) => {
+            let mut cut = INLINE_LIMIT;
+            while !masked.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            format!("{}… [not written to a file: {error}]", &masked[..cut]).into()
+        }
+    }
+}
+
 impl Trace {
     /// Masked text as the stream carries it: itself when short, else a file
     /// reference. A file that cannot be written leaves the head of the text
@@ -779,18 +797,33 @@ impl Trace {
                 return reference;
             }
         }
-        match artifacts.write(file_name, masked.as_bytes()) {
-            Ok(path) => {
-                json!({"path": path, "size": masked.len(), "media_type": media_type(file_name)})
-            }
-            Err(error) => {
-                let mut cut = INLINE_LIMIT;
-                while !masked.is_char_boundary(cut) {
-                    cut -= 1;
-                }
-                format!("{}… [not written to a file: {error}]", &masked[..cut]).into()
-            }
+        written(artifacts, &masked, file_name)
+    }
+
+    /// What a `Show …` or `Print table:` step printed, as evidence of the step
+    /// that printed it: group `debug`, kind `text`, no resource — the host has
+    /// no instance. Outside the `--evidence` switch on purpose (spec 9.1): the
+    /// tester asked to be shown this, so it is recorded whenever the run has a
+    /// stream. The text is masked here, as the stderr line is.
+    pub fn printed(&self, artifacts: &Artifacts, text: &str) {
+        let (Some(events), Some(step)) = (self.events.as_ref(), self.open.last()) else {
+            return;
+        };
+        let mut fields = json!({
+            "file": self.file, "scenario": self.scenario, "step": step,
+            "group": "debug", "kind": "text",
+        });
+        let masked = self.redactor.mask(text);
+        let content = if masked.len() <= INLINE_LIMIT {
+            masked.into()
+        } else {
+            written(artifacts, &masked, "printed.txt")
+        };
+        match (fields.as_object_mut(), content) {
+            (Some(into), Value::Object(reference)) => into.extend(reference),
+            (_, inline) => fields["content"] = inline,
         }
+        events.emit("evidence", fields);
     }
 
     fn evidence_event(

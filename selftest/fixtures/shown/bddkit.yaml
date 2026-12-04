@@ -1,0 +1,4 @@
+paths: [features]
+
+# No resource: the three `debug` steps need no system under test.
+resources: {}
