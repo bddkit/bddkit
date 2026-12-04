@@ -412,6 +412,8 @@ A step is marked between `I am collecting evidence` and `I am not collecting evi
 
 A deferred step's `evidence` and `attempt` events are held per scenario and carry `"deferred": true` beside their `step`; its resolved values become a `vars` event (`file`, `scenario`, `step`, `vars`, `deferred`), since `step_started` is written before the outcome is known. If the scenario fails the buffer is written just before `scenario_finished`, in the order the events were produced; if it passes, or the run was interrupted while it ran, the buffer is dropped. Long text of a deferred step stays in memory and is written under the artifact root only on a failure, up to 64 MiB per file in flight (`$BDDKIT_EVIDENCE_BUFFER`, bytes, read only when a source is active); past that it is written at once and the buffer keeps the reference, and the file stays on disk if the scenario passes (section 8: the core deletes nothing). The cap bounds long text only; held events (each at most 16 KiB of text) are not counted. A diagnostic file a plugin names outside the root is copied in at once even when deferred, since a plugin may reuse the path. Held events are masked again with the file's set at flush, since that is when they are emitted. Their `t` is the flush time: the writer keeps `t` rising in `seq` order, so an earlier stamp could not survive; timing comes from `step_finished.duration_us` and the content's `duration_us`. `scenario_finished` gains `evidence`: `full`, `partial` or `none` of the steps that started were recorded.
 
+**The one exception to the switch (bddkit/bddkit#327).** What a `Show "…" variable`, a `Show all variables` or a `Print table:` step printed is recorded as an `evidence` event whenever the run has a stream, whatever `--evidence` names. Those three steps are a tester asking to be shown a value, not a by-product of a step that happened to pass, which is what the switch is for; they sit outside the per-step mode, so their event is always live, never deferred, and never counted in `scenario_finished.evidence`. Without `--events` nothing about them changes.
+
 ### 9.2 Resolved values: `vars`
 
 **Decided.** `step_started` keeps the raw text and carries the resolved slots beside it, the way a SQL log shows a statement and its parameters:
@@ -431,7 +433,7 @@ A deferred step's `evidence` and `attempt` events are held per scenario and carr
 
 **Decided.** There is one event type for all evidence, whatever produced it. The core has no `http_exchange` and no `db_query` type: the HTTP API and the databases speak the form a plugin's diagnostic has, as plugins now.
 
-Fields beyond the envelope: `file`, `scenario`, `step` (the innermost step in flight), `group` (`api`, `db`, or a plugin group), `resource` (the instance name), `kind`, `attempt` (a polled step only, 9.4), an optional `title`, and either `content` or a file reference (`path`, `size`, `media_type`).
+Fields beyond the envelope: `file`, `scenario`, `step` (the innermost step in flight), `group` (`api`, `db`, `debug`, or a plugin group), `resource` (the instance name; absent for the `debug` group, which has none), `kind`, `attempt` (a polled step only, 9.4), an optional `title`, and either `content` or a file reference (`path`, `size`, `media_type`).
 
 `kind` is free-form text, as it is for plugin diagnostics; a consumer shows a kind it does not know as text. For two kinds `content` is an object by convention:
 
@@ -452,6 +454,7 @@ Illustrative values again:
 
 - **API.** One event per exchange, emitted wherever `HttpState` stores one — an explicit send and every polling replay. The host holds a body as a `String`, so a non-text body is evidenced as it is held; keeping its bytes is out of scope.
 - **Database.** One event per statement, at the sites that print SQL in debug mode today.
+- **Debug steps.** Group `debug`, kind `text`, and no `resource` at all: the host has no instance to name. `content` is exactly the text a `Show "…" variable`, a `Show all variables` or a `Print table:` step wrote to stderr — the rendered grid for the table, not a structured list of rows — masked by the same filter. Written whatever `--evidence` names (9.1).
 - **Plugins.** The diagnostics of a reply become `evidence` events whenever the reply carries any, on any status, with `title`, `kind`, `content` and `path` passed through and `size` and `media_type` added by the host. This needs no ABI change. Telling a plugin that evidence is wanted is package 6 (section 10).
 
 ### 9.4 `attempt`

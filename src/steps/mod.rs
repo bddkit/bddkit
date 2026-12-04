@@ -777,8 +777,8 @@ pub async fn dispatch(w: &mut World, id: StepId, a: &Args) -> AttemptResult {
             Ok(())
         }
         StepId::Sleep => sleep(a.cap(0)).await.map_err(StepError::input),
-        StepId::ShowAllVariables => show_all_variables(w).map_err(StepError::input),
-        StepId::ShowVariable => show_variable(w, a.cap(0)).map_err(StepError::input),
+        StepId::ShowAllVariables => debug::show_all_variables(w).map_err(StepError::input),
+        StepId::ShowVariable => debug::show_variable(w, a.cap(0)).map_err(StepError::input),
         StepId::PrintTable => debug::print_table(w, a.table.as_ref()).map_err(StepError::input),
         StepId::Include | StepId::IncludeScenario => {
             unreachable!("execute_step intercepts Include/IncludeScenario before calling dispatch")
@@ -804,28 +804,6 @@ async fn sleep(secs: &str) -> Result<(), String> {
         .map_err(|_| format!("not a number: {secs}"))?;
     tokio::time::sleep(std::time::Duration::from_secs(n)).await;
     Ok(())
-}
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "a dispatch arm returns a `Result`, like its siblings"
-)]
-fn show_all_variables(w: &World) -> Result<(), String> {
-    debug_eprintln!(w, "=== All variables ===");
-    for (name, value) in w.vars.all_vars() {
-        debug_eprintln!(w, "{}: {}", name, w.redactor.shown(&name, &value));
-    }
-    Ok(())
-}
-
-fn show_variable(w: &World, name: &str) -> Result<(), String> {
-    match w.vars.get(name) {
-        Some(v) => {
-            debug_eprintln!(w, "{}: {}", name, w.redactor.shown(name, v));
-            Ok(())
-        }
-        None => Err(format!("variable not found: {name}")),
-    }
 }
 
 #[cfg(test)]

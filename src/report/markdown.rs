@@ -447,7 +447,7 @@ fn run_part(doc: &mut Doc, ctx: &Ctx<'_>) {
         state(run.masking)
     ));
     if !run.evidence {
-        doc.raw("> **Warning:** no evidence was collected. Run with `--evidence` (and `--events`) to see requests, responses and SQL.");
+        doc.raw("> **Warning:** no evidence of the systems under test was collected. Run with `--evidence` (and `--events`) to see requests, responses and SQL.");
     } else if !run.evidence_sources.iter().any(|source| source == "all") {
         doc.raw(format!("> **Note:** evidence was recorded only for {sources}, so a step outside them shows no exchange. Run with `--evidence` (`all`) to record every step."));
     }

@@ -19,6 +19,36 @@ pub fn debug_off(w: &mut World) -> Result<(), StepError> {
     Ok(())
 }
 
+/// What a debug step shows: to stderr as it always did, and to the event
+/// stream as evidence of the step that printed it (`Trace::printed`).
+fn show(w: &World, text: &str) {
+    debug_eprintln!(w, "{text}");
+    w.trace.printed(&w.artifacts, text);
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a dispatch arm returns a `Result`, like its siblings"
+)]
+pub fn show_all_variables(w: &World) -> Result<(), String> {
+    let mut lines = vec!["=== All variables ===".to_string()];
+    for (name, value) in w.vars.all_vars() {
+        lines.push(format!("{name}: {}", w.redactor.shown(&name, &value)));
+    }
+    show(w, &lines.join("\n"));
+    Ok(())
+}
+
+pub fn show_variable(w: &World, name: &str) -> Result<(), String> {
+    match w.vars.get(name) {
+        Some(v) => {
+            show(w, &format!("{name}: {}", w.redactor.shown(name, v)));
+            Ok(())
+        }
+        None => Err(format!("variable not found: {name}")),
+    }
+}
+
 fn headers_table(headers: &[(String, String)]) -> String {
     let width = headers
         .iter()
@@ -54,7 +84,7 @@ fn grid(rows: &[Vec<String>]) -> String {
 
 pub fn print_table(w: &World, table: Option<&Vec<Vec<String>>>) -> Result<(), String> {
     let rows = table.ok_or("step `Print table:` requires a table")?;
-    debug_eprintln!(w, "{}", grid(rows));
+    show(w, &grid(rows));
     Ok(())
 }
 
