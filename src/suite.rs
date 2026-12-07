@@ -93,7 +93,45 @@ pub(super) fn select_and_validate(
         }
         return Ok(None);
     }
+    if cfg.fail_on_skip && refuse_unmet(&loaded, filter, cfg) {
+        return Ok(None);
+    }
     Ok(Some(loaded))
+}
+
+/// `fail_on_skip`: prints every requirement the run would skip a row for, and
+/// says whether there was one.
+fn refuse_unmet(
+    loaded: &[Arc<feature::LoadedFeature>],
+    filter: &feature::TagFilter,
+    cfg: &config::Config,
+) -> bool {
+    let unmet = unmet_requirements(loaded, filter, cfg);
+    let reasons = unmet.reasons();
+    if reasons.len() == 0 {
+        return false;
+    }
+    eprintln!(
+        "error: {} unmet requirement(s) with fail_on_skip, run not started\n",
+        reasons.len()
+    );
+    for reason in reasons {
+        eprintln!("SKIP {}", privacy::mask_text(reason));
+    }
+    true
+}
+
+fn unmet_requirements<'a>(
+    files: impl IntoIterator<Item = &'a Arc<feature::LoadedFeature>>,
+    filter: &feature::TagFilter,
+    cfg: &config::Config,
+) -> runner::requires::Unmet {
+    runner::requires::Unmet::check(
+        files,
+        filter,
+        &cfg.environment,
+        std::env::var_os("PATH").as_deref(),
+    )
 }
 
 /// A plugin group that asked for `eager_init` is connected here, so an
@@ -299,12 +337,7 @@ pub(super) fn run_context(
     artifacts: Arc<crate::artifacts::Artifacts>,
     chains: &[runner::Chain],
 ) -> runner::RunContext {
-    let unmet = runner::requires::Unmet::check(
-        chains.iter().flat_map(|chain| &chain.files),
-        &filter,
-        &cfg.environment,
-        std::env::var_os("PATH").as_deref(),
-    );
+    let unmet = unmet_requirements(chains.iter().flat_map(|chain| &chain.files), &filter, cfg);
     let mut ctx = runner::RunContext::new(
         registry,
         Arc::clone(generator),

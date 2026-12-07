@@ -25,6 +25,9 @@ pub struct Config {
     /// `fail_fast: true`: the suite's default for `--fail-fast`.
     #[serde(default)]
     pub fail_fast: bool,
+    /// `fail_on_skip: true`: the suite's default for `--fail-on-skip`.
+    #[serde(default)]
+    pub fail_on_skip: bool,
     /// `tags: [smoke]`: the suite's default for `--tag`; a flag replaces it.
     #[serde(default)]
     pub tags: Vec<String>,

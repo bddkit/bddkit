@@ -22,13 +22,19 @@ fn project(name: &str, feature: &str) -> PathBuf {
 }
 
 fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
+    run_with(dir, &[], env)
+}
+
+fn run_with(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bddkit"));
     isolate_telemetry(&mut command)
         .current_dir(dir)
         .env_remove("B2B_CLIENT_ID")
+        .env_remove("BDDKIT_FAIL_ON_SKIP")
         .args(["run", "--bddkit-dir", ".bddkit"])
         .args(["--junit", "junit.xml", "--cucumber-json", "cucumber.json"])
         .args(["--events", "run.ndjson"])
+        .args(args)
         .envs(env.iter().copied());
     command.output().expect("run bddkit")
 }
@@ -263,4 +269,63 @@ fn assert_doctor_refuses(dir: &Path, tag: &str) {
     assert_eq!(out.status.code(), Some(1), "@{tag}: {text}");
     let named = text.contains("scheduling") && text.contains(&format!("@{tag}"));
     assert!(named, "{text}");
+}
+
+/// One scenario needs two things nothing meets, a second shares one of them, a
+/// third needs nothing.
+const PARTLY_UNMET: &str = "Feature: gate\n  \
+    @requires(env:B2B_CLIENT_ID) @requires(cmd:bddkit-no-such-program)\n  \
+    Scenario: both\n    Given set variable \"a\" to \"1\"\n  \
+    @requires(env:B2B_CLIENT_ID)\n  Scenario: one\n    Given set variable \"a\" to \"1\"\n  \
+    @free\n  Scenario: free\n    Given set variable \"a\" to \"1\"\n";
+
+fn assert_refused(dir: &Path, out: &Output) {
+    let text = combined(out);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert_eq!(
+        text.matches(&format!("SKIP {REASON}\n")).count(),
+        1,
+        "one line per requirement: {text}"
+    );
+    assert!(
+        text.contains("SKIP requires cmd bddkit-no-such-program (not found)\n"),
+        "{text}"
+    );
+    assert!(!text.contains("scenarios:"), "nothing ran: {text}");
+    assert_eq!(read(dir, "run.ndjson"), "", "the stream stays empty");
+}
+
+#[test]
+fn fail_on_skip_exits_2_before_the_run_from_flag_environment_and_config() {
+    let dir = project("gate", PARTLY_UNMET);
+    assert_refused(&dir, &run_with(&dir, &["--fail-on-skip"], &[]));
+    assert_refused(&dir, &run(&dir, &[("BDDKIT_FAIL_ON_SKIP", "1")]));
+    std::fs::write(
+        dir.join("bddkit.yaml"),
+        "paths: [features]\nresources: {}\nfail_on_skip: true\n",
+    )
+    .expect("config");
+    assert_refused(&dir, &run(&dir, &[]));
+
+    let off = run_with(
+        &dir,
+        &["--fail-on-skip=false"],
+        &[("BDDKIT_FAIL_ON_SKIP", "1")],
+    );
+    assert_eq!(off.status.code(), Some(0), "{}", combined(&off));
+    let off = run(&dir, &[("BDDKIT_FAIL_ON_SKIP", "false")]);
+    assert_eq!(off.status.code(), Some(0), "{}", combined(&off));
+}
+
+#[test]
+fn fail_on_skip_lets_a_run_with_nothing_to_skip_start() {
+    let dir = project("gate-met", PARTLY_UNMET);
+    let out = run_with(&dir, &["--fail-on-skip", "--tag", "free"], &[]);
+    let text = combined(&out);
+    assert_eq!(out.status.code(), Some(0), "unselected rows: {text}");
+    assert!(text.contains("scenarios: 1, failed: 0"), "{text}");
+    let out = run_with(&dir, &["--fail-on-skip", "features/a.feature:9"], &[]);
+    let text = combined(&out);
+    assert_eq!(out.status.code(), Some(0), "unselected lines: {text}");
+    assert!(text.contains("scenarios: 1, failed: 0"), "{text}");
 }

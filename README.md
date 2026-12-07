@@ -88,7 +88,7 @@ The `telemetry` key `init` writes is the suite's decision about anonymous usage 
 
 The HTTP API and SRP steps are the [`api` plugin](https://github.com/bddkit/bddkit-api)'s, and its example suite lives there, with its README. The database examples live with the [`db` plugin](https://github.com/bddkit/bddkit-db). `bddkit init` installs the plugins a suite needs.
 
-`bddkit run` flags: `[--config <path>]` (default: `$BDDKIT_CONFIG`, else `./bddkit.yaml` or `./bddkit.yml` in the working directory), positional paths to override the config's (a path may end in `:LINE`, see "Running part of a suite" below), `--tag` (repeatable), `--env` to pick a `.env.<name>` layer, `--env-local-from <dir>` to read the `*.local` layers from another checkout (see "Config" below), `--fail-fast[=<bool>]`, `--junit <file>` and `--cucumber-json <file>` for machine-readable reports, `--artifacts-dir <dir>` (also `$BDDKIT_ARTIFACTS_DIR`, the flag wins) to root the evidence files plugins write — one `<dir>/<six-digit counter>/` per plugin step, `<temp dir>/bddkit-<run id>` when unset, never cleaned up by bddkit, so give each run its own directory when you archive (a second run into the same one starts counting at `000000` again and overwrites); the per-file workspace stays under the temporary directory either way — `--events <path>` (or `$BDDKIT_EVENTS`) for a live stream of the run, and `--evidence[=<sources>]` to put what the steps did into it (see "Following a run live" below). Exit codes: `0` passed, `1` a scenario failed, `2` the run never started, including when no config is given and none of the above is found, and `128` plus the signal number when the run was interrupted — `130` for SIGINT/Ctrl-C, `143` for SIGTERM, `129` for SIGHUP (see "Interrupting a run" below).
+`bddkit run` flags: `[--config <path>]` (default: `$BDDKIT_CONFIG`, else `./bddkit.yaml` or `./bddkit.yml` in the working directory), positional paths to override the config's (a path may end in `:LINE`, see "Running part of a suite" below), `--tag` (repeatable), `--env` to pick a `.env.<name>` layer, `--env-local-from <dir>` to read the `*.local` layers from another checkout (see "Config" below), `--fail-fast[=<bool>]`, `--fail-on-skip[=<bool>]` (see "Skipping what cannot run" below), `--junit <file>` and `--cucumber-json <file>` for machine-readable reports, `--artifacts-dir <dir>` (also `$BDDKIT_ARTIFACTS_DIR`, the flag wins) to root the evidence files plugins write — one `<dir>/<six-digit counter>/` per plugin step, `<temp dir>/bddkit-<run id>` when unset, never cleaned up by bddkit, so give each run its own directory when you archive (a second run into the same one starts counting at `000000` again and overwrites); the per-file workspace stays under the temporary directory either way — `--events <path>` (or `$BDDKIT_EVENTS`) for a live stream of the run, and `--evidence[=<sources>]` to put what the steps did into it (see "Following a run live" below). Exit codes: `0` passed, `1` a scenario failed, `2` the run never started, including when no config is given and none of the above is found, and `128` plus the signal number when the run was interrupted — `130` for SIGINT/Ctrl-C, `143` for SIGTERM, `129` for SIGHUP (see "Interrupting a run" below).
 
 ### Interrupting a run
 
@@ -114,6 +114,8 @@ Feature: B2B payments
 The tag works on a `Feature:`, a `Rule:`, a `Scenario:` and an `Examples:` block, and a row needs everything its tags and those above it name. `env:` reads what `${VAR}` in the config reads (the process environment, then the `.env` layers, plus `BDDKIT_CONFIG_DIR`), and an empty value counts as not set. `cmd:` looks at the process `PATH`, which the `.env` layers do not change. Everything is checked once, before the first request; an unknown kind, an empty name or a program given as a path is exit `2`.
 
 A row whose requirement is not met is skipped: no step of it runs, Background included. It is not a pass and not a failure, so the exit code stays `0` when nothing failed. The console says `SKIP <path>:<line> › <name>: requires env B2B_CLIENT_ID (not set)`, or one `SKIP <path>: …` line when nothing of the file ran; the summary adds `skipped: N`; JUnit writes `<skipped message="…"/>`; Cucumber JSON marks the steps `skipped` and puts the reason in a `before` hook; the event stream has `scenario_skipped`.
+
+A job that must not pass by skipping, such as CI with a deleted secret, sets `fail_on_skip: true`, `--fail-on-skip` or `BDDKIT_FAIL_ON_SKIP=1`. Then one unmet requirement on a selected row exits `2` before the first request: nothing runs, the report files and the event stream stay empty, and each unmet requirement is one line such as `SKIP requires env B2B_CLIENT_ID (not set)`. A row that the tags or a `:LINE` leave out does not count.
 
 Four things to keep in mind. A plugin that connects its instances when the run starts still connects them when every row that uses them is skipped. Variables live for the file, so a skipped scenario also skips what it would have saved for the ones after it. A config key that reads an optional variable has to be written `${B2B_CLIENT_ID:-}`, or the config does not load without it. `@requires` on a scenario that `I include` runs is not read: tag the file that includes it.
 
@@ -394,6 +396,7 @@ Writes one new resource into the config's YAML and reports whether it happened. 
 ```yaml
 concurrency: 8              # files in flight; a file is one tokio task
 fail_fast: false            # stop starting files after the first failure
+fail_on_skip: false         # exit 2 when a selected scenario has an unmet @requires
 tags: []                   # run only these tags; --tag replaces them
 macro_paths: [macros/]    # a relative path here is relative to this file's folder
 paths: [features/]
@@ -461,12 +464,13 @@ Every option can be set three ways, and the highest wins: **flag, then environme
 
 A list flag or variable takes comma-separated words; an empty variable is unset, so only a flag or the config can say "replace with nothing". A boolean accepts `true`, `false`, `1` and `0`; anything else is exit 2 in `run` and a failed row in `doctor`. `sensitive_headers` and `sensitive_headers_only` belong to one API resource, so they exist as config keys only.
 
-The same rule covers the run's own options. `run` and `doctor` read them the same way (`--tag` and `--fail-fast` are `run`'s alone); a malformed value is exit 2 in `run` and a failed `config` row in `doctor`:
+The same rule covers the run's own options. `run` and `doctor` read them the same way (`--tag` and `--fail-fast` are `run`'s alone; `doctor` accepts `--fail-on-skip` and does not act on it yet); a malformed value is exit 2 in `run` and a failed `config` row in `doctor`:
 
 | Config key | Flag | Environment variable |
 |---|---|---|
 | `concurrency` | `--concurrency` | `BDDKIT_CONCURRENCY` |
 | `fail_fast` | `--fail-fast` (`--fail-fast=false` overrides a config that says true) | `BDDKIT_FAIL_FAST` |
+| `fail_on_skip` | `--fail-on-skip` (`--fail-on-skip=false` overrides a config that says true) | `BDDKIT_FAIL_ON_SKIP` |
 | `tags` | `--tag` (repeatable) | `BDDKIT_TAG` (comma-separated) |
 | `paths` | positional paths (relative to the working directory) | `BDDKIT_PATHS` (comma-separated) |
 | `macro_paths` | `--macro-paths` (comma-separated) | `BDDKIT_MACRO_PATHS` |
