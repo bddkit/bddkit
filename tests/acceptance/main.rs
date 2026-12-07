@@ -22,6 +22,7 @@ mod includes;
 mod no_plugin;
 mod privacy;
 mod reports;
+mod requires;
 mod rules;
 mod scheduling;
 mod settings;

@@ -393,6 +393,7 @@ mod tests {
             tags: Vec::new(),
             failure: kind.map(|_| "boom".to_string()),
             failure_kind: kind,
+            skipped: None,
             steps: Vec::new(),
             duration: Duration::ZERO,
         };

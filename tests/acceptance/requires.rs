@@ -1,0 +1,266 @@
+//! `@requires(env:…)` / `@requires(cmd:…)`: an unmet requirement skips the row
+//! and says why in every output (#334).
+
+use super::common::{combined, isolate_telemetry};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// A scratch project: the config and one feature file.
+fn project(name: &str, feature: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bddkit-requires-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("features")).expect("mkdir");
+    std::fs::create_dir_all(dir.join(".bddkit")).expect("mkdir .bddkit");
+    std::fs::write(
+        dir.join("bddkit.yaml"),
+        "paths: [features]\nresources: {}\n",
+    )
+    .expect("config");
+    std::fs::write(dir.join("features/a.feature"), feature).expect("feature");
+    dir
+}
+
+fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bddkit"));
+    isolate_telemetry(&mut command)
+        .current_dir(dir)
+        .env_remove("B2B_CLIENT_ID")
+        .args(["run", "--bddkit-dir", ".bddkit"])
+        .args(["--junit", "junit.xml", "--cucumber-json", "cucumber.json"])
+        .args(["--events", "run.ndjson"])
+        .envs(env.iter().copied());
+    command.output().expect("run bddkit")
+}
+
+fn read(dir: &Path, name: &str) -> String {
+    std::fs::read_to_string(dir.join(name)).expect("the output was written")
+}
+
+fn events(dir: &Path) -> Vec<Value> {
+    read(dir, "run.ndjson")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one object per line"))
+        .collect()
+}
+
+fn of_type<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    events.iter().filter(|e| e["type"] == kind).collect()
+}
+
+const TAGGED_FILE: &str = "@requires(env:B2B_CLIENT_ID)\nFeature: b2b\n  \
+    Background:\n    Given set variable \"a\" to \"1\"\n  \
+    Scenario: first\n    Then variable \"a\" should be equal to \"1\"\n  \
+    Scenario: second\n    Then variable \"a\" should be equal to \"2\"\n";
+
+const REASON: &str = "requires env B2B_CLIENT_ID (not set)";
+
+/// The fixture run with the variable set but empty, which counts as unset.
+fn run_unmet(name: &str) -> (PathBuf, Output) {
+    let dir = project(name, TAGGED_FILE);
+    let out = run(&dir, &[("B2B_CLIENT_ID", "")]);
+    assert_eq!(out.status.code(), Some(0), "{}", combined(&out));
+    (dir, out)
+}
+
+#[test]
+fn a_file_with_every_row_skipped_is_one_console_line() {
+    let text = combined(&run_unmet("console").1);
+    assert_eq!(text.matches("SKIP").count(), 1, "{text}");
+    assert!(
+        text.contains(&format!("SKIP features/a.feature: {REASON}")),
+        "{text}"
+    );
+    assert!(
+        text.contains("scenarios: 0, failed: 0, skipped: 2"),
+        "{text}"
+    );
+}
+
+#[test]
+fn junit_and_cucumber_json_carry_the_reason_of_a_skip() {
+    let dir = run_unmet("reports").0;
+    let junit = read(&dir, "junit.xml");
+    assert!(
+        junit.contains("tests=\"2\" failures=\"0\" skipped=\"2\""),
+        "{junit}"
+    );
+    assert!(
+        junit.contains(&format!("<skipped message=\"{REASON}\"/>")),
+        "{junit}"
+    );
+
+    let cucumber: Value = serde_json::from_str(&read(&dir, "cucumber.json")).expect("json");
+    let element = &cucumber[0]["elements"][0];
+    assert_eq!(
+        element["steps"].as_array().map(Vec::len),
+        Some(2),
+        "{element}"
+    );
+    assert_eq!(
+        element["steps"][0]["result"]["status"], "skipped",
+        "{element}"
+    );
+    assert_eq!(
+        element["before"][0]["result"]["error_message"], REASON,
+        "{element}"
+    );
+}
+
+#[test]
+fn the_stream_reports_a_skipped_row_and_starts_nothing() {
+    let events = events(&run_unmet("stream").0);
+    assert!(of_type(&events, "scenario_started").is_empty());
+    assert!(of_type(&events, "step_started").is_empty());
+    let skipped = of_type(&events, "scenario_skipped");
+    assert_eq!(skipped.len(), 2);
+    assert_eq!(skipped[0]["file"], "features/a.feature");
+    assert_eq!(skipped[0]["name"], "first");
+    assert_eq!(skipped[0]["reason"], REASON);
+    assert_eq!(skipped[0]["tags"][0], "@requires(env:B2B_CLIENT_ID)");
+    let finished = of_type(&events, "run_finished")[0];
+    assert_eq!(finished["scenarios"], 0);
+    assert_eq!(finished["skipped"], 2);
+}
+
+/// Two scenarios that share a requirement name it once.
+#[test]
+fn the_whole_file_line_names_each_requirement_once() {
+    let dir = project(
+        "shared",
+        "Feature: shared\n  @requires(env:ZZ_A) @requires(env:ZZ_B)\n  Scenario: both\n    \
+         Given set variable \"a\" to \"1\"\n  @requires(env:ZZ_A)\n  Scenario: one\n    \
+         Given set variable \"a\" to \"1\"\n",
+    );
+    let text = combined(&run(&dir, &[]));
+    let line =
+        "SKIP features/a.feature: requires env ZZ_A (not set); requires env ZZ_B (not set)\n";
+    assert!(text.contains(line), "{text}");
+}
+
+#[test]
+fn a_program_on_path_meets_a_cmd_requirement() {
+    let dir = project(
+        "cmd",
+        "@requires(cmd:bddkit)\nFeature: cmd\n  Scenario: one\n    \
+         Given set variable \"a\" to \"1\"\n",
+    );
+    let binary = Path::new(env!("CARGO_BIN_EXE_bddkit"));
+    let path = std::env::join_paths(binary.parent()).expect("PATH");
+    let out = run(&dir, &[("PATH", path.to_str().expect("utf-8"))]);
+    assert!(
+        combined(&out).contains("scenarios: 1, failed: 0"),
+        "{}",
+        combined(&out)
+    );
+}
+
+#[test]
+fn a_met_requirement_runs_the_file() {
+    let dir = project("met", TAGGED_FILE);
+    let out = run(&dir, &[("B2B_CLIENT_ID", "x")]);
+    let text = combined(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "the second scenario fails: {text}"
+    );
+    assert!(!text.contains("SKIP"), "{text}");
+    assert!(text.contains("scenarios: 2, failed: 1"), "{text}");
+}
+
+#[test]
+fn a_dotenv_layer_meets_a_requirement() {
+    let dir = project(
+        "dotenv",
+        "@requires(env:B2B_CLIENT_ID) @requires(env:BDDKIT_CONFIG_DIR)\nFeature: b2b\n  \
+         Scenario: one\n    Given set variable \"a\" to \"1\"\n",
+    );
+    std::fs::write(dir.join(".env"), "B2B_CLIENT_ID=from-file\n").expect(".env");
+    let out = run(&dir, &[]);
+    assert!(
+        combined(&out).contains("scenarios: 1, failed: 0"),
+        "{}",
+        combined(&out)
+    );
+}
+
+/// A skipped row before a run one: the run row keeps ordinal 0, so a consumer
+/// that indexes the started scenarios is not shifted.
+#[test]
+fn rows_are_skipped_one_by_one_and_started_ordinals_stay_dense() {
+    let dir = project(
+        "rows",
+        "Feature: mixed\n  \
+         @requires(cmd:bddkit-no-such-program) @requires(env:B2B_CLIENT_ID)\n  \
+         Scenario: needs both\n    Given set variable \"a\" to \"1\"\n  \
+         Scenario Outline: row <n>\n    Given set variable \"a\" to \"<n>\"\n    \
+         Examples:\n      | n |\n      | 1 |\n    \
+         @requires(env:B2B_CLIENT_ID)\n    Examples:\n      | n |\n      | 2 |\n  \
+         @requires(env:ZZ_RULE)\n  Rule: tagged\n    Scenario: in a rule\n      \
+         Given set variable \"a\" to \"1\"\n",
+    );
+    let out = run(&dir, &[]);
+    let text = combined(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    let both = "SKIP features/a.feature:3 › needs both: requires env B2B_CLIENT_ID (not set); \
+                requires cmd bddkit-no-such-program (not found)";
+    assert!(text.contains(both), "{text}");
+    assert!(
+        text.contains("SKIP features/a.feature:5 › row <n> [2]: requires env"),
+        "{text}"
+    );
+    assert!(
+        text.contains("scenarios: 1, failed: 0, skipped: 3"),
+        "{text}"
+    );
+    let rule = "in a rule: requires env ZZ_RULE (not set)";
+    assert!(text.contains(rule), "{text}");
+
+    let events = events(&dir);
+    assert_eq!(of_type(&events, "scenario_started")[0]["scenario"], 0);
+    let ordinals: Vec<_> = of_type(&events, "scenario_skipped")
+        .iter()
+        .map(|e| e["scenario"].clone())
+        .collect();
+    assert_eq!(ordinals, [1, 2, 3]);
+    assert_eq!(of_type(&events, "file_finished")[0]["skipped"], 3);
+}
+
+#[test]
+fn a_malformed_requires_tag_is_exit_2() {
+    for tag in [
+        "requires(env:)",
+        "requires()",
+        "requires(os:linux)",
+        "requires(HOME)",
+        "requires(cmd:/bin/sh)",
+    ] {
+        // On an `Examples` block, which the other scheduling tags never read.
+        let dir = project(
+            "bad",
+            &format!(
+                "Feature: bad\n  Scenario Outline: o\n    Given set variable \"a\" to \"<n>\"\n    \
+                 @{tag}\n    Examples:\n      | n |\n      | 1 |\n"
+            ),
+        );
+        let out = run(&dir, &[]);
+        let text = combined(&out);
+        assert_eq!(out.status.code(), Some(2), "@{tag}: {text}");
+        assert!(text.contains(&format!("@{tag}")), "{text}");
+        assert_doctor_refuses(&dir, tag);
+    }
+}
+
+fn assert_doctor_refuses(dir: &Path, tag: &str) {
+    let mut doctor = Command::new(env!("CARGO_BIN_EXE_bddkit"));
+    let out = isolate_telemetry(&mut doctor)
+        .current_dir(dir)
+        .args(["doctor", "--bddkit-dir", ".bddkit"])
+        .output()
+        .expect("doctor");
+    let text = combined(&out);
+    assert_eq!(out.status.code(), Some(1), "@{tag}: {text}");
+    let named = text.contains("scheduling") && text.contains(&format!("@{tag}"));
+    assert!(named, "{text}");
+}

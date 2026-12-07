@@ -102,7 +102,7 @@ pub(super) fn check_features(
     }
 
     // The one pre-run check that lives past `validate::check`. `run` calls
-    // `build_chains` and exits 2 on a malformed `@priority`/`@serial`, so a
+    // `build_chains` and exits 2 on a malformed `@priority`/`@serial`/`@requires`, so a
     // `doctor` that stops at the steps would certify a suite that cannot start.
     match crate::runner::build_chains(loaded) {
         Ok(chains) => {

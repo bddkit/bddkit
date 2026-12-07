@@ -1,0 +1,15 @@
+# Writes selftest/out like the other features, so they run one after the other.
+@serial(selftest)
+Feature: A scenario whose requirement is not met is skipped, and every output says why
+
+  Scenario: the reason is in the console, JUnit, Cucumber JSON and the stream
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/requires/bddkit.yaml --junit selftest/out/requires.xml --cucumber-json selftest/out/requires.json --events selftest/out/requires.ndjson"
+    Then the command exit code is 0
+    And the command output contains "skip.feature:4 › needs a variable: requires env BDDKIT_SELFTEST_UNSET (not set)"
+    And the command output contains "scenarios: 1, failed: 0, skipped: 1"
+    When I run the command "grep '<skipped message=' selftest/out/requires.xml"
+    Then the command output contains "requires env BDDKIT_SELFTEST_UNSET (not set)"
+    When I run the command "grep -c '\"status\": \"skipped\"' selftest/out/requires.json"
+    Then the command output contains "2"
+    When I run the command "grep scenario_skipped selftest/out/requires.ndjson"
+    Then the command output contains "requires env BDDKIT_SELFTEST_UNSET (not set)"

@@ -30,6 +30,40 @@ pub(super) fn config_dir_value(config_dir: &Path) -> Option<String> {
     })
 }
 
+fn lookup(
+    name: &str,
+    env_map: &BTreeMap<String, String>,
+    config_dir: Option<&str>,
+) -> Option<String> {
+    if name == CONFIG_DIR_VAR {
+        return config_dir.map(str::to_string);
+    }
+    std::env::var(name)
+        .ok()
+        .or_else(|| env_map.get(name).cloned())
+}
+
+/// What `${VAR}` reads, kept after the load for `@requires(env:NAME)`.
+#[derive(Default)]
+pub struct Environment {
+    pub(super) layers: BTreeMap<String, String>,
+    pub(super) config_dir: Option<String>,
+}
+
+impl Environment {
+    /// The value of `name`; an empty one counts as unset.
+    pub fn get(&self, name: &str) -> Option<String> {
+        lookup(name, &self.layers, self.config_dir.as_deref()).filter(|value| !value.is_empty())
+    }
+}
+
+/// Says nothing: the layers hold secrets.
+impl std::fmt::Debug for Environment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Environment(..)")
+    }
+}
+
 /// Expands environment variables docker-compose style:
 /// `$VAR`/`${VAR}` (error if unset), `${VAR:-def}` (value, or def if
 /// unset/empty), `${VAR-def}` (def only if unset), `${VAR:?msg}`/`${VAR?msg}`
@@ -52,14 +86,7 @@ pub(super) fn expand_env(
         r"\$\$|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:-|-|:\?|\?|:\+|\+)(?P<arg>[^}]*))?\}|\$(?P<bare>[A-Za-z_][A-Za-z0-9_]*)",
     );
 
-    let lookup = |name: &str| -> Option<String> {
-        if name == CONFIG_DIR_VAR {
-            return config_dir.map(str::to_string);
-        }
-        std::env::var(name)
-            .ok()
-            .or_else(|| env_map.get(name).cloned())
-    };
+    let lookup = |name: &str| lookup(name, env_map, config_dir);
 
     let mut out = String::with_capacity(src.len());
     let mut last = 0usize;

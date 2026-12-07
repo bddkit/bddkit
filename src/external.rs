@@ -32,15 +32,30 @@ fn is_runnable(path: &Path) -> bool {
 /// `bddkit-<name>` beside the running binary first, then on `path`.
 fn find(name: &str, exe_dir: Option<&Path>, path: Option<&OsStr>) -> Option<PathBuf> {
     let file = format!("bddkit-{name}{}", std::env::consts::EXE_SUFFIX);
-    let on_path = path.into_iter().flat_map(std::env::split_paths);
-    exe_dir
-        .map(Path::to_path_buf)
+    search(&file, exe_dir.map(Path::to_path_buf), path)
+}
+
+/// Whether `PATH` holds the program `name` (`@requires(cmd:name)`).
+// ponytail: on Windows only `.exe` is tried, which is what starting a program
+// by name finds; read PATHEXT if a `.cmd` shim has to count.
+pub fn on_path(name: &str, path: Option<&OsStr>) -> bool {
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let file = if name.ends_with(suffix) {
+        name.to_string()
+    } else {
+        format!("{name}{suffix}")
+    };
+    search(&file, None, path).is_some()
+}
+
+fn search(file: &str, first: Option<PathBuf>, path: Option<&OsStr>) -> Option<PathBuf> {
+    first
         .into_iter()
-        .chain(on_path)
+        .chain(path.into_iter().flat_map(std::env::split_paths))
         // An empty PATH entry would make a relative candidate that `Command`
         // then resolves on its own.
         .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join(&file))
+        .map(|dir| dir.join(file))
         .find(|candidate| is_runnable(candidate))
 }
 
@@ -114,6 +129,16 @@ pub async fn run(args: &[OsString]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::is_tool_name;
+
+    #[test]
+    fn on_path_takes_the_bare_name_and_only_looks_at_the_path() {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = exe.parent().expect("a folder");
+        let name = exe.file_name().and_then(|n| n.to_str()).expect("utf-8");
+        let bare = name.trim_end_matches(std::env::consts::EXE_SUFFIX);
+        assert!(super::on_path(bare, Some(dir.as_os_str())));
+        assert!(!super::on_path(bare, None));
+    }
 
     #[test]
     fn only_plain_lowercase_names_are_looked_up() {

@@ -289,6 +289,35 @@ pub(super) fn load_plugins(
     Ok(plugins)
 }
 
+/// The run's context, with the `@requires` verdicts of what it will run.
+pub(super) fn run_context(
+    cfg: &config::Config,
+    registry: crate::steps::Registry,
+    generator: &Arc<crate::unique::Generator>,
+    filter: feature::TagFilter,
+    plugins: Option<&Arc<crate::plugin::Plugins>>,
+    artifacts: Arc<crate::artifacts::Artifacts>,
+    chains: &[runner::Chain],
+) -> runner::RunContext {
+    let unmet = runner::requires::Unmet::check(
+        chains.iter().flat_map(|chain| &chain.files),
+        &filter,
+        &cfg.environment,
+        std::env::var_os("PATH").as_deref(),
+    );
+    let mut ctx = runner::RunContext::new(
+        registry,
+        Arc::clone(generator),
+        filter,
+        plugins.cloned(),
+        cfg.effective_options.clone(),
+        artifacts,
+        cfg.fail_fast,
+    );
+    ctx.unmet = unmet;
+    ctx
+}
+
 /// The step registry, or the refusal printed. `None`: the run exits 2.
 pub(super) fn registry_or_refusal(
     cfg: &config::Config,
