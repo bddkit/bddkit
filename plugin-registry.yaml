@@ -11,7 +11,7 @@ plugin:
     groups: [api, srp]
     description: Test HTTP APIs with Hawk signing and SRP login as a resource group
     abi:
-      "4": 0.1.0
+      "4": 0.1.1
   - name: appium
     repo: bddkit/bddkit-appium
     groups: [app]
@@ -19,7 +19,7 @@ plugin:
     abi:
       "2": 0.2.1
       "3": 0.3.0
-      "4": 0.4.0
+      "4": 0.4.1
   - name: browser
     repo: bddkit/bddkit-browser
     groups: [browser]
@@ -27,19 +27,19 @@ plugin:
     abi:
       "2": 0.2.1
       "3": 0.3.0
-      "4": 0.4.0
+      "4": 0.4.1
   - name: db
     repo: bddkit/bddkit-db
     groups: [db]
     description: Query PostgreSQL, MySQL and MariaDB databases as a resource group
     abi:
-      "4": 0.1.0
+      "4": 0.1.1
   - name: etcd
     repo: bddkit/bddkit-etcd
     groups: [etcd]
     description: etcd v3 compatible key-value stores over gRPC as a resource group
     abi:
-      "4": 0.5.0
+      "4": 0.5.1
   - name: exec
     repo: bddkit/bddkit-exec
     groups: [exec]
@@ -47,7 +47,7 @@ plugin:
     abi:
       "2": 0.2.1
       "3": 0.3.0
-      "4": 0.4.0
+      "4": 0.4.1
   - name: s3
     repo: bddkit/bddkit-s3
     groups: [s3]
@@ -55,17 +55,17 @@ plugin:
     abi:
       "2": 0.2.1
       "3": 0.3.0
-      "4": 0.4.0
+      "4": 0.4.1
   - name: script
     repo: bddkit/bddkit-script
     groups: [script]
     description: Transform values inside a test with Rhai scripts, without a browser or a plugin of your own
     abi:
       "3": 0.1.1
-      "4": 0.2.0
+      "4": 0.2.1
   - name: vault
     repo: bddkit/bddkit-vault
     groups: [vault]
     description: HashiCorp Vault and OpenBao secrets as a resource group
     abi:
-      "5": 0.1.0
+      "5": 0.2.1
