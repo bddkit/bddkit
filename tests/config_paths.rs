@@ -216,3 +216,20 @@ fn a_config_outside_the_working_directory_prints_absolute_paths() {
         file.display()
     );
 }
+
+#[test]
+fn the_config_dir_variable_is_absolute_and_beats_the_environment() {
+    let p = Project::new(
+        "dirvar",
+        "paths: ['${BDDKIT_CONFIG_DIR}/features']\nresources: {}\n",
+    );
+    // A relative value would resolve to `module/module/features`, and the
+    // user's `/elsewhere` to nothing: both exit 2, which `listed` refuses. An
+    // absolute entry prints as written, like any other.
+    let files = p.listed(&[], &[("BDDKIT_CONFIG_DIR", "/elsewhere")]);
+    assert_eq!(files.len(), 2, "{files:?}");
+    for file in files {
+        assert!(PathBuf::from(&file).is_absolute(), "{file}");
+        assert!(file.contains("/module/features/"), "{file}");
+    }
+}

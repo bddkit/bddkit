@@ -69,3 +69,50 @@ fn a_config_outside_the_working_directory_resolves_to_an_absolute_path() {
     let c = resolved(&outside, "paths: [features]\n");
     assert_eq!(c.paths, vec![outside.join("features")]);
 }
+
+// `${BDDKIT_CONFIG_DIR}` (issue #331), observed through `paths`.
+
+/// The value as a config sees it: absolute, forward slashes on every platform.
+fn expected_dir(config_dir: &str) -> String {
+    std::path::absolute(config_dir)
+        .expect("absolute")
+        .display()
+        .to_string()
+        .replace('\\', "/")
+}
+
+fn expanded_dir(config_dir: &Path) -> String {
+    // Double quotes on purpose: a backslash in the value would be a YAML escape.
+    let c = resolved(config_dir, "paths: [\"${BDDKIT_CONFIG_DIR}\"]\n");
+    c.paths[0].to_str().expect("UTF-8").to_string()
+}
+
+#[test]
+fn the_config_dir_variable_is_the_absolute_folder_of_the_config() {
+    assert_eq!(expanded_dir(Path::new("module")), expected_dir("module"));
+}
+
+#[test]
+fn a_bare_config_name_and_a_dot_folder_both_give_the_working_directory() {
+    // `--config bddkit.yaml` has the parent "", the discovered one ".".
+    let cwd = expected_dir(".");
+    assert!(!cwd.ends_with("/."), "{cwd}");
+    assert_eq!(expanded_dir(Path::new("")), cwd);
+    assert_eq!(expanded_dir(Path::new(".")), cwd);
+}
+
+#[test]
+fn the_config_dir_variable_wins_over_a_dot_env_layer() {
+    let dir = std::env::temp_dir().join(format!("bddkit_config_dir_var_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join(".env"), "BDDKIT_CONFIG_DIR=/elsewhere\n").expect("write");
+    let dir_text = dir.to_str().expect("UTF-8");
+    assert_eq!(expanded_dir(&dir), expected_dir(dir_text));
+}
+
+#[test]
+fn the_config_dir_variable_has_a_bare_form_too() {
+    let c = resolved(Path::new("module"), "paths: [\"$BDDKIT_CONFIG_DIR\"]\n");
+    assert_eq!(c.paths[0].to_str(), Some(expected_dir("module").as_str()));
+}
