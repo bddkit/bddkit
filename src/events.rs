@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+mod skipped;
 mod sources;
 pub use sources::{EVIDENCE_BUFFER, Sources, buffer_from_env, sources_from_env};
 
@@ -150,6 +151,7 @@ struct Tally {
     files: u64,
     scenarios: u64,
     failed: u64,
+    skipped: u64,
     /// `NULL_SENTINEL` as `serde_json` writes it: a NUL is always `\u0000`.
     null_escaped: String,
 }
@@ -162,6 +164,7 @@ impl Tally {
             files: 0,
             scenarios: 0,
             failed: 0,
+            skipped: 0,
             null_escaped: NULL_SENTINEL.replace('\0', "\\u0000"),
         }
     }
@@ -179,6 +182,7 @@ impl Tally {
             self.files += 1;
             self.scenarios += event["scenarios"].as_u64().unwrap_or(0);
             self.failed += event["failed"].as_u64().unwrap_or(0);
+            self.skipped += event["skipped"].as_u64().unwrap_or(0);
         }
         // Counted from the lines written, on both ways out, so the totals of
         // an interrupted run are those of the files it had finished.
@@ -186,6 +190,7 @@ impl Tally {
             event["files"] = self.files.into();
             event["scenarios"] = self.scenarios.into();
             event["failed"] = self.failed.into();
+            event["skipped"] = self.skipped.into();
             event["duration_ms"] = self.t.into();
         }
         // The SQL NULL sentinel is `<<null>>` in the stream, as

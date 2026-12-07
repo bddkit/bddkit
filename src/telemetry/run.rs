@@ -45,7 +45,9 @@ impl RunProbe {
         self.failures = Failures::of(results);
         self.durations = results
             .iter()
-            .flat_map(|file| file.scenarios.iter().map(|s| s.duration))
+            .flat_map(|file| &file.scenarios)
+            .filter(|s| s.skipped.is_none())
+            .map(|s| s.duration)
             .collect();
     }
 

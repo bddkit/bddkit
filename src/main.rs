@@ -1336,14 +1336,14 @@ async fn run_suite(cli: RunArgs, probe: &mut telemetry::RunProbe) -> Result<i32>
         };
         events.emit("run_started", started.payload());
     }
-    let mut ctx = runner::RunContext::new(
+    let mut ctx = suite::run_context(
+        &cfg,
         reg,
-        Arc::clone(&generator),
+        &generator,
         filter,
-        plugins.clone(),
-        cfg.effective_options.clone(),
+        plugins.as_ref(),
         artifacts,
-        cfg.fail_fast,
+        &chains,
     );
     ctx.events = events;
     ctx.evidence = evidence;

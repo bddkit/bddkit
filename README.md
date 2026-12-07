@@ -102,6 +102,21 @@ A positional path may end in `:LINE`, as in Cucumber: `bddkit run features/pay.f
 
 **Many configs at once?** `bddkit list-all [--env <name>] [--env-local-from <dir>] [--tag <tag>] [--json] <config>…` lists every config given as `list --config <file>` would, in one process: it loads no plugin and sends no telemetry, like `list`, and each config is loaded as if alone (its own `.env` layers, `privacy` and secrets: a secret of one never masks another's entry). A config that fails does not stop the others. `--json` is always `{"bddkit": …, "configs": […]}`, entries in argument order and a repeated path once; an entry that lists has `config`, `selection` and `files` as `list --json` does, one that does not has `error: {kind, message}`: `not_a_suite` for a file that is no bddkit config (not a YAML mapping, or no `paths` or `resources`, which a tool discovering suites skips silently; text that is not YAML counts too, unless it has `paths:` and `resources:` at the start of a line, which makes it a suite that is `invalid`), `invalid` for a bddkit config that cannot be listed. Exit `0` once every config has an entry; `2` for no config given or a stdout that cannot be written. Without `--json` each config is a `# <path>` heading with its `file:LINE  name` lines, an error inline.
 
+### Skipping what cannot run: `@requires`
+
+A feature file can say what it needs. `@requires(env:NAME)` needs the variable `NAME`, `@requires(cmd:NAME)` needs the program `NAME` on `PATH`:
+
+```gherkin
+@requires(env:B2B_CLIENT_ID) @requires(cmd:openssl)
+Feature: B2B payments
+```
+
+The tag works on a `Feature:`, a `Rule:`, a `Scenario:` and an `Examples:` block, and a row needs everything its tags and those above it name. `env:` reads what `${VAR}` in the config reads (the process environment, then the `.env` layers, plus `BDDKIT_CONFIG_DIR`), and an empty value counts as not set. `cmd:` looks at the process `PATH`, which the `.env` layers do not change. Everything is checked once, before the first request; an unknown kind, an empty name or a program given as a path is exit `2`.
+
+A row whose requirement is not met is skipped: no step of it runs, Background included. It is not a pass and not a failure, so the exit code stays `0` when nothing failed. The console says `SKIP <path>:<line> › <name>: requires env B2B_CLIENT_ID (not set)`, or one `SKIP <path>: …` line when nothing of the file ran; the summary adds `skipped: N`; JUnit writes `<skipped message="…"/>`; Cucumber JSON marks the steps `skipped` and puts the reason in a `before` hook; the event stream has `scenario_skipped`.
+
+Four things to keep in mind. A plugin that connects its instances when the run starts still connects them when every row that uses them is skipped. Variables live for the file, so a skipped scenario also skips what it would have saved for the ones after it. A config key that reads an optional variable has to be written `${B2B_CLIENT_ID:-}`, or the config does not load without it. `@requires` on a scenario that `I include` runs is not read: tag the file that includes it.
+
 ### Reports for CI
 
 `--junit reports/junit.xml` writes JUnit XML — one `<testsuite>` per feature file, one `<testcase>` per scenario, the steps with their status and timing in `<system-out>`, which is what Jenkins, GitLab and GitHub test summaries read. `--cucumber-json reports/cucumber.json` writes Cucumber JSON in the shape cucumber-html-reporter and Allure accept: features with `elements`, elements with `steps`, each step with `keyword`, `name`, `line` and a `result` of `status`, `duration` (nanoseconds) and `error_message`. Features and scenarios also carry `description` (`""` when there is none) and `tags` as `{"name": "@smoke", "line": 3}`, a scenario's being the ones `--tag` sees (for an outline row that includes the tags of its `Examples` block, so `--tag` can pick one block's rows; `@serial` and `@priority` on an `Examples:` block do not schedule anything, they are read from the feature, a rule or a scenario only); a feature's `line` is its `Feature:` line. Both flags are optional and independent, and both are properties of the run, not of the suite — the config never learns them. Console output is unchanged.
@@ -164,7 +179,7 @@ In CI the report is wanted exactly when `run` exited 1, so it has to run after a
 
 ## Checking a suite before running it
 
-`bddkit doctor` checks a suite without running it. It does every check a run makes before its first request — config parse, `${VAR}` expansion, ambiguous `default_*`, the plugin lock file and ABI versions, macro conflicts and cycles, undefined steps, plugin steps a plugin's `validate_step` refuses, malformed `@priority`/`@serial` tags, a `paths` that selects nothing, and every plugin instance its plugin refuses (a DSN the database driver cannot parse, say) — and lists every problem it finds, one per row, instead of stopping at the first. An unknown step is explained: a typed parameter that refused its literal says which (`parameter <code> expects uint, got "abc"`), otherwise the closest step templates are offered as `did you mean`; `run` prints the same lines:
+`bddkit doctor` checks a suite without running it. It does every check a run makes before its first request — config parse, `${VAR}` expansion, ambiguous `default_*`, the plugin lock file and ABI versions, macro conflicts and cycles, undefined steps, plugin steps a plugin's `validate_step` refuses, malformed `@priority`/`@serial`/`@requires` tags, a `paths` that selects nothing, and every plugin instance its plugin refuses (a DSN the database driver cannot parse, say) — and lists every problem it finds, one per row, instead of stopping at the first. An unknown step is explained: a typed parameter that refused its literal says which (`parameter <code> expects uint, got "abc"`), otherwise the closest step templates are offered as `did you mean`; `run` prints the same lines:
 
 ```console
 $ bddkit doctor --config suite.yaml

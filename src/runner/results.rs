@@ -60,6 +60,7 @@ pub(super) fn panicked_file(
             // what is left to mask a payload with.
             failure: Some(redactor.mask(&format!("panic while running the file: {error}"))),
             failure_kind: Some(FailureKind::Panic),
+            skipped: None,
             steps: Vec::new(),
             duration: std::time::Duration::ZERO,
         }],

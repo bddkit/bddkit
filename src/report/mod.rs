@@ -64,6 +64,8 @@ pub struct ScenarioResult {
     pub failure: Option<String>,
     /// The class of `failure`; set exactly when `failure` is.
     pub failure_kind: Option<FailureKind>,
+    /// Why the scenario did not run (`@requires`); `None` for one that ran.
+    pub skipped: Option<String>,
     pub steps: Vec<StepResult>,
     pub duration: Duration,
 }
@@ -89,6 +91,18 @@ impl FileResult {
             .count()
     }
 
+    pub fn skipped(&self) -> usize {
+        self.scenarios
+            .iter()
+            .filter(|s| s.skipped.is_some())
+            .count()
+    }
+
+    /// The scenarios that ran, passed or failed.
+    pub fn ran(&self) -> usize {
+        self.scenarios.len() - self.skipped()
+    }
+
     fn duration(&self) -> Duration {
         self.scenarios.iter().map(|s| s.duration).sum()
     }
@@ -99,12 +113,36 @@ impl FileResult {
 /// gets interleaved right in the middle of a failed request's dump.
 pub fn render_file(r: &FileResult) -> String {
     let mark = if r.failed() == 0 { "✓" } else { "✗" };
+    // A file nothing of which ran is its SKIP line alone: a ✓ would read as
+    // a pass.
+    if r.skipped() > 0 && r.ran() == 0 {
+        // Each requirement once, in the order first seen. A tag cannot hold a
+        // space, so `; ` only ever separates two reasons.
+        let mut seen = std::collections::HashSet::new();
+        let reasons: Vec<&str> = r
+            .scenarios
+            .iter()
+            .filter_map(|s| s.skipped.as_deref())
+            .flat_map(|why| why.split("; "))
+            .filter(|reason| seen.insert(*reason))
+            .collect();
+        return format!("SKIP {}: {}\n", display_path(&r.path), reasons.join("; "));
+    }
     let mut out = format!(
         "  {mark} {} — scenarios: {}\n",
         display_path(&r.path),
-        r.scenarios.len()
+        r.ran()
     );
     for s in &r.scenarios {
+        if let Some(why) = &s.skipped {
+            let _ = writeln!(
+                out,
+                "SKIP {}:{} › {}: {why}",
+                display_path(&r.path),
+                s.line,
+                s.name
+            );
+        }
         for step in &s.steps {
             for w in &step.warnings {
                 out.push_str(&format!(
@@ -132,8 +170,9 @@ pub fn render_file(r: &FileResult) -> String {
 /// declared.
 fn summary_line(results: &[FileResult]) -> String {
     let files = results.len();
-    let scenarios: usize = results.iter().map(|r| r.scenarios.len()).sum();
+    let scenarios: usize = results.iter().map(FileResult::ran).sum();
     let failed: usize = results.iter().map(FileResult::failed).sum();
+    let skipped: usize = results.iter().map(FileResult::skipped).sum();
     let mut line = format!("files: {files}, scenarios: {scenarios}, failed: {failed}");
     let mut by_kind = std::collections::BTreeMap::new();
     for scenario in results.iter().flat_map(|r| &r.scenarios) {
@@ -148,6 +187,9 @@ fn summary_line(results: &[FileResult]) -> String {
             .map(|(kind, n)| format!("{n} {kind}"))
             .collect();
         let _ = write!(line, " ({})", split.join(", "));
+    }
+    if skipped > 0 {
+        let _ = write!(line, ", skipped: {skipped}");
     }
     line
 }
@@ -202,6 +244,33 @@ fn xml(text: &str) -> String {
     out
 }
 
+/// Written only when there is something to count, so a run without
+/// `@requires` writes the report it always did.
+fn skipped_attribute(skipped: usize) -> String {
+    if skipped == 0 {
+        String::new()
+    } else {
+        format!(" skipped=\"{skipped}\"")
+    }
+}
+
+/// The reason of a skipped scenario, or a failure no step owns — a plugin
+/// reset, a panicked file, which would otherwise leave a scenario whose steps
+/// are all skipped and which a reader counts as skipped. The hook slot is where
+/// both belong.
+fn before_hook(s: &ScenarioResult, nanos: u64) -> Option<serde_json::Value> {
+    let (status, message) = match (&s.skipped, &s.failure) {
+        (Some(why), _) => ("skipped", why),
+        (None, Some(failure)) if !s.steps.iter().any(|st| st.status == StepStatus::Failed) => {
+            ("failed", failure)
+        }
+        _ => return None,
+    };
+    Some(serde_json::json!([{
+        "result": { "status": status, "duration": nanos, "error_message": message }
+    }]))
+}
+
 /// One `<testsuite>` per feature file, one `<testcase>` per scenario — the
 /// Cucumber-JVM layout, so a dashboard groups by file. The steps go into
 /// `<system-out>`, since JUnit has no level below a test case.
@@ -209,16 +278,18 @@ fn junit(results: &[FileResult]) -> String {
     let tests: usize = results.iter().map(|r| r.scenarios.len()).sum();
     let failures: usize = results.iter().map(FileResult::failed).sum();
     let time: f64 = results.iter().map(|r| r.duration().as_secs_f64()).sum();
+    let skipped = skipped_attribute(results.iter().map(FileResult::skipped).sum());
     let mut out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites tests=\"{tests}\" failures=\"{failures}\" time=\"{time:.3}\">\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites tests=\"{tests}\" failures=\"{failures}\"{skipped} time=\"{time:.3}\">\n"
     );
     for r in results {
         let file = xml(&display_path(&r.path));
         let _ = writeln!(
             out,
-            "  <testsuite name=\"{file}\" tests=\"{}\" failures=\"{}\" time=\"{:.3}\">",
+            "  <testsuite name=\"{file}\" tests=\"{}\" failures=\"{}\"{} time=\"{:.3}\">",
             r.scenarios.len(),
             r.failed(),
+            skipped_attribute(r.skipped()),
             r.duration().as_secs_f64()
         );
         for s in &r.scenarios {
@@ -237,6 +308,9 @@ fn junit(results: &[FileResult]) -> String {
                     xml(message),
                     xml(f)
                 );
+            }
+            if let Some(why) = &s.skipped {
+                let _ = writeln!(out, "      <skipped message=\"{}\"/>", xml(why));
             }
             out.push_str("      <system-out>");
             for st in &s.steps {
@@ -304,20 +378,8 @@ fn cucumber_json(results: &[FileResult]) -> serde_json::Value {
                         "type": "scenario",
                         "steps": steps,
                     });
-                    // A failure no step owns — a plugin reset, a panicked file
-                    // — would otherwise leave a scenario whose steps are all
-                    // skipped and which a reader counts as skipped: the hook
-                    // slot is where such a failure belongs.
-                    if s.failure.is_some()
-                        && !s.steps.iter().any(|st| st.status == StepStatus::Failed)
-                    {
-                        element["before"] = json!([{
-                            "result": {
-                                "status": "failed",
-                                "duration": nanos(s.duration),
-                                "error_message": s.failure,
-                            }
-                        }]);
+                    if let Some(hook) = before_hook(s, nanos(s.duration)) {
+                        element["before"] = hook;
                     }
                     element
                 })
@@ -355,6 +417,7 @@ mod tests {
                 tags: Vec::new(),
                 failure: failure.map(str::to_string),
                 failure_kind: failure.map(|_| FailureKind::Assertion),
+                skipped: None,
                 steps: Vec::new(),
                 duration: Duration::from_millis(5),
             }],
@@ -400,6 +463,7 @@ mod tests {
                 tags: Vec::new(),
                 failure: None,
                 failure_kind: None,
+                skipped: None,
                 steps: vec![StepResult {
                     keyword: "When".to_string(),
                     text: r#"set variable "x" to "b" global"#.to_string(),
@@ -434,6 +498,7 @@ mod tests {
                     tags: Vec::new(),
                     failure: Some("reason A".into()),
                     failure_kind: Some(FailureKind::Assertion),
+                    skipped: None,
                     steps: Vec::new(),
                     duration: Duration::ZERO,
                 },
@@ -444,6 +509,7 @@ mod tests {
                     tags: Vec::new(),
                     failure: Some("reason B".into()),
                     failure_kind: Some(FailureKind::Transport),
+                    skipped: None,
                     steps: Vec::new(),
                     duration: Duration::ZERO,
                 },

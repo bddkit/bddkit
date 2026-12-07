@@ -8,6 +8,7 @@ use crate::report::render_file;
 use crate::report::{FileResult, ScenarioResult, StepResult, StepStatus};
 use crate::steps::{Args, OptionsSource, Registry, StepId, StepKind, StepTarget, dispatch};
 mod plugin_step;
+pub mod requires;
 mod results;
 
 use crate::unique::Generator;
@@ -714,6 +715,8 @@ pub struct RunContext {
     pub redactor: crate::privacy::Redactor,
     /// Leaf steps per group and outline rows, for the telemetry payload.
     pub counters: Arc<crate::telemetry::counters::Counters>,
+    /// `@requires` verdicts, settled before the first request.
+    pub unmet: requires::Unmet,
     fail_fast: bool,
     stop: std::sync::atomic::AtomicBool,
     ending: std::sync::atomic::AtomicBool,
@@ -738,6 +741,7 @@ impl RunContext {
         ));
         Self {
             counters,
+            unmet: requires::Unmet::default(),
             reg,
             generator,
             filter,
@@ -839,6 +843,7 @@ pub async fn run_file(lf: Arc<LoadedFeature>, ctx: Arc<RunContext>) -> FileResul
     world.collect_evidence(ctx.evidence, ctx.evidence_buffer);
     world.counters = Some(Arc::clone(&ctx.counters));
     let mut scenarios = Vec::new();
+    let mut skipped = Vec::new();
 
     for scenario_ref in lf.scenarios() {
         let ScenarioRef { scenario: sc, rule } = scenario_ref;
@@ -847,12 +852,29 @@ pub async fn run_file(lf: Arc<LoadedFeature>, ctx: Arc<RunContext>) -> FileResul
             if !lf.selects_row(&ctx.filter, sc, &ex) {
                 continue;
             }
+            if let Some(why) = ctx.unmet.reason(&lf, scenario_ref, &ex) {
+                scenarios.push(requires::skipped(
+                    &ctx,
+                    &world.redactor,
+                    &lf,
+                    scenario_ref,
+                    &ex,
+                    &background,
+                    why.clone(),
+                ));
+                skipped.push((scenario_ref, ex, why));
+                continue;
+            }
             if ex.example.is_some() {
                 ctx.counters.example();
             }
             scenarios
                 .push(run_scenario(&mut world, &lf, &ctx, scenario_ref, &ex, &background).await);
         }
+    }
+    // After the last started row: see `Trace::scenario_skipped`.
+    for (scenario_ref, ex, why) in &skipped {
+        world.trace.scenario_skipped(&lf, *scenario_ref, ex, why);
     }
     // Every exit path of this function, including a file whose scenarios all
     // failed. A panicking file cannot reach here — its handles stay in the
@@ -875,6 +897,10 @@ pub async fn run_file(lf: Arc<LoadedFeature>, ctx: Arc<RunContext>) -> FileResul
         }
         scenario.failure = scenario
             .failure
+            .take()
+            .map(|text| world.redactor.mask(&text));
+        scenario.skipped = scenario
+            .skipped
             .take()
             .map(|text| world.redactor.mask(&text));
         for step in &mut scenario.steps {
@@ -950,6 +976,7 @@ async fn run_scenario(
         ),
         failure,
         failure_kind,
+        skipped: None,
         steps,
         duration,
     }
@@ -1075,6 +1102,7 @@ pub fn build_chains(files: Vec<Arc<LoadedFeature>>) -> Result<Vec<Chain>, String
     let mut chains: Vec<Chain> = Vec::new();
 
     for lf in files {
+        requires::check_tags(&lf)?;
         let priority = crate::feature::priority_of(&lf)?;
         match crate::feature::serial_of(&lf)? {
             Some(name) => named.entry(name).or_default().push((priority, lf)),
@@ -1197,8 +1225,9 @@ async fn run_isolated(lf: &Arc<LoadedFeature>, ctx: &Arc<RunContext>) -> FileRes
             "file_finished",
             serde_json::json!({
                 "file": crate::feature::display_path(&result.path),
-                "scenarios": result.scenarios.len(),
+                "scenarios": result.ran(),
                 "failed": result.failed(),
+                "skipped": result.skipped(),
                 "panicked": panicked,
             }),
         );

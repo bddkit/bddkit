@@ -11,6 +11,7 @@ mod paths;
 
 pub use env::{EnvArgs, app_env_for, env_layers_for};
 use env::{app_env_in, load_env_layers};
+pub use expand::Environment;
 use expand::{config_dir_value, expand_env};
 
 fn default_concurrency() -> usize {
@@ -61,6 +62,9 @@ pub struct Config {
     /// The `.env` files it read, in load order; names only.
     #[serde(skip)]
     pub env_layers: Vec<String>,
+    /// What `${VAR}` read, for `@requires(env:NAME)`.
+    #[serde(skip)]
+    pub environment: Environment,
 }
 
 /// Resources under test. Not tied to a test set: any scenario can reach any
@@ -424,7 +428,8 @@ pub fn load(path: &Path, env: &EnvArgs) -> Result<Config> {
 pub fn load_str(raw: &str, config_dir: &Path, env: &EnvArgs) -> Result<Config> {
     let app_env = app_env_in(config_dir, env.app_env.as_deref())?;
     let layers = load_env_layers(config_dir, &app_env, env.local_from.as_deref())?;
-    let expanded = expand_env(raw, &layers.values, config_dir_value(config_dir).as_deref())?;
+    let config_dir_var = config_dir_value(config_dir);
+    let expanded = expand_env(raw, &layers.values, config_dir_var.as_deref())?;
     // Before the typed parse, whose errors can quote a value: a secret the
     // document holds is recorded the moment it is known.
     // A syntax error names a position and quotes nothing; a type error
@@ -437,6 +442,10 @@ pub fn load_str(raw: &str, config_dir: &Path, env: &EnvArgs) -> Result<Config> {
     cfg.resolve_paths(config_dir);
     cfg.app_env = app_env;
     cfg.env_layers = layers.read;
+    cfg.environment = Environment {
+        layers: layers.values,
+        config_dir: config_dir_var,
+    };
     Ok(cfg)
 }
 
