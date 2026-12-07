@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3](https://github.com/bddkit/bddkit/compare/v0.6.2...v0.6.3) - 2026-12-07
+
+### Added
+
+- *(config)* provide ${BDDKIT_CONFIG_DIR} when expanding the config ([#331](https://github.com/bddkit/bddkit/pull/331))
+- *(registry)* list the vault plugin
+- *(events)* a Show step and Print table: record what they printed ([#327](https://github.com/bddkit/bddkit/pull/327))
+
+### Fixed
+
+- *(report)* the no-evidence warning names the systems under test ([#327](https://github.com/bddkit/bddkit/pull/327))
+
+### Other
+
+- *(events)* the one exception to the --evidence switch ([#327](https://github.com/bddkit/bddkit/pull/327))
+
 ## [0.6.2](https://github.com/bddkit/bddkit/compare/v0.6.1...v0.6.2) - 2026-12-01
 
 ### Added
