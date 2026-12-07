@@ -1,4 +1,3 @@
-src/config.rs 1131
 src/feature.rs 1666
 src/main.rs 1427
 src/plugin/manage.rs 1003

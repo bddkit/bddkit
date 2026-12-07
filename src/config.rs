@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod env;
+mod expand;
 mod paths;
 
 pub use env::{EnvArgs, app_env_for, env_layers_for};
 use env::{app_env_in, load_env_layers};
+use expand::{config_dir_value, expand_env};
 
 fn default_concurrency() -> usize {
     8
@@ -304,100 +306,6 @@ fn split_instance_options(
     Ok((config, layer))
 }
 
-/// Expands environment variables docker-compose style:
-/// `$VAR`/`${VAR}` (error if unset), `${VAR:-def}` (value, or def if
-/// unset/empty), `${VAR-def}` (def only if unset), `${VAR:?msg}`/`${VAR?msg}`
-/// (error with message msg, symmetric to `-`), `${VAR:+alt}`/`${VAR+alt}`
-/// (alt if set, symmetric to `-`), `$$` as a literal `$`. Value lookup: the
-/// process's real environment variable, then `env_map` (the `.env` layers) —
-/// the real one always wins.
-///
-/// ponytail: `arg` (the default/alt/msg text) is taken as-is, without
-/// recursively expanding `${...}` inside it (docker compose can do this,
-/// this project's configs never needed it). Upgrade if needed: recursively
-/// run `expand_env` over the extracted `arg` before use.
-fn expand_env(src: &str, env_map: &BTreeMap<String, String>) -> Result<String> {
-    let re = crate::constant::regex(
-        r"\$\$|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:-|-|:\?|\?|:\+|\+)(?P<arg>[^}]*))?\}|\$(?P<bare>[A-Za-z_][A-Za-z0-9_]*)",
-    );
-
-    let lookup = |name: &str| -> Option<String> {
-        std::env::var(name)
-            .ok()
-            .or_else(|| env_map.get(name).cloned())
-    };
-
-    let mut out = String::with_capacity(src.len());
-    let mut last = 0usize;
-    for c in re.captures_iter(src) {
-        let m = c.get_match();
-        out.push_str(&src[last..m.start()]);
-        last = m.end();
-
-        if m.as_str() == "$$" {
-            out.push('$');
-            continue;
-        }
-
-        let Some(name) = c
-            .name("name")
-            .or_else(|| c.name("bare"))
-            .map(|m| m.as_str())
-        else {
-            unreachable!("`$$` is handled above, every other alternative names the variable");
-        };
-        let op = c.name("op").map(|o| o.as_str());
-        let arg = c.name("arg").map_or("", |a| a.as_str());
-        let value = lookup(name);
-
-        let resolved = match op {
-            None => match value {
-                Some(v) => v,
-                None => {
-                    bail!("environment variable {name} is not set but is referenced in the config")
-                }
-            },
-            Some(":-") => match value {
-                Some(v) if !v.is_empty() => v,
-                _ => arg.to_string(),
-            },
-            Some("-") => value.unwrap_or_else(|| arg.to_string()),
-            Some(":?") => match value {
-                Some(v) if !v.is_empty() => v,
-                _ => bail!("{}", default_missing_message(name, arg)),
-            },
-            Some("?") => match value {
-                Some(v) => v,
-                None => bail!("{}", default_missing_message(name, arg)),
-            },
-            Some(":+") => match value {
-                Some(v) if !v.is_empty() => arg.to_string(),
-                _ => String::new(),
-            },
-            Some("+") => match value {
-                Some(_) => arg.to_string(),
-                None => String::new(),
-            },
-            Some(other) => {
-                unreachable!("the regex only captures known operators, got {other:?}")
-            }
-        };
-        out.push_str(&resolved);
-    }
-    out.push_str(&src[last..]);
-    Ok(out)
-}
-
-/// Error message for `:?`/`?`: the custom text if given, otherwise the
-/// standard wording (symmetric to the message for bare `${VAR}`).
-fn default_missing_message(name: &str, custom: &str) -> String {
-    if custom.is_empty() {
-        format!("environment variable {name} is not set but is referenced in the config")
-    } else {
-        custom.to_string()
-    }
-}
-
 /// Where a resolved config path came from — `doctor` states it next to the
 /// path, the same way it states the `.env` layer, and as its own field in
 /// `--json` rather than folded into the path string a consumer would have to
@@ -516,7 +424,7 @@ pub fn load(path: &Path, env: &EnvArgs) -> Result<Config> {
 pub fn load_str(raw: &str, config_dir: &Path, env: &EnvArgs) -> Result<Config> {
     let app_env = app_env_in(config_dir, env.app_env.as_deref())?;
     let layers = load_env_layers(config_dir, &app_env, env.local_from.as_deref())?;
-    let expanded = expand_env(raw, &layers.values)?;
+    let expanded = expand_env(raw, &layers.values, config_dir_value(config_dir).as_deref())?;
     // Before the typed parse, whose errors can quote a value: a secret the
     // document holds is recorded the moment it is known.
     // A syntax error names a position and quotes nothing; a type error
@@ -583,7 +491,7 @@ mod tests {
     }
 
     fn parse_with_env(src: &str, env_map: &BTreeMap<String, String>) -> Result<Config> {
-        let expanded = expand_env(src, env_map)?;
+        let expanded = expand_env(src, env_map, None)?;
         let mut cfg: Config = serde_yaml_ng::from_str(&expanded)?;
         cfg.resolve_options()?;
         Ok(cfg)
@@ -673,152 +581,7 @@ mod tests {
         assert!(err.to_string().contains("BDDKIT_ABSENT_VAR"), "{err}");
     }
 
-    mod expand_env_operators {
-        use super::*;
-
-        fn expand(src: &str, pairs: &[(&str, &str)]) -> Result<String> {
-            let map: BTreeMap<String, String> = pairs
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect();
-            expand_env(src, &map)
-        }
-
-        #[test]
-        fn dollar_dollar_is_a_literal_dollar_sign() {
-            assert_eq!(
-                expand("$${NOT_A_VAR}", &[]).expect("parses"),
-                "${NOT_A_VAR}"
-            );
-        }
-
-        #[test]
-        fn bare_dollar_var_without_braces_behaves_like_braced_form() {
-            let out = expand("$FOO", &[("FOO", "bar")]).expect("FOO is set");
-            assert_eq!(out, "bar");
-        }
-
-        #[test]
-        fn bare_dollar_var_without_braces_errors_when_unset() {
-            let err = expand("$FOO", &[]).expect_err("FOO is not set");
-            assert!(err.to_string().contains("FOO"), "{err}");
-        }
-
-        #[test]
-        fn colon_dash_uses_default_when_unset() {
-            assert_eq!(expand("${FOO:-fallback}", &[]).expect("parses"), "fallback");
-        }
-
-        #[test]
-        fn colon_dash_uses_default_when_set_but_empty() {
-            assert_eq!(
-                expand("${FOO:-fallback}", &[("FOO", "")]).expect("parses"),
-                "fallback"
-            );
-        }
-
-        #[test]
-        fn colon_dash_uses_value_when_set_and_nonempty() {
-            assert_eq!(
-                expand("${FOO:-fallback}", &[("FOO", "real")]).expect("parses"),
-                "real"
-            );
-        }
-
-        #[test]
-        fn dash_uses_default_only_when_unset() {
-            assert_eq!(expand("${FOO-fallback}", &[]).expect("parses"), "fallback");
-        }
-
-        #[test]
-        fn dash_passes_through_empty_value_unchanged() {
-            assert_eq!(
-                expand("${FOO-fallback}", &[("FOO", "")]).expect("parses"),
-                ""
-            );
-        }
-
-        #[test]
-        fn colon_question_errors_when_unset_with_custom_message() {
-            let err = expand("${FOO:?custom message}", &[]).expect_err("FOO is not set");
-            assert_eq!(err.to_string(), "custom message");
-        }
-
-        #[test]
-        fn colon_question_errors_when_set_but_empty() {
-            let err = expand("${FOO:?custom message}", &[("FOO", "")]).expect_err("FOO is empty");
-            assert_eq!(err.to_string(), "custom message");
-        }
-
-        #[test]
-        fn colon_question_with_empty_message_falls_back_to_default_message() {
-            let err = expand("${FOO:?}", &[]).expect_err("FOO is not set");
-            assert_eq!(
-                err.to_string(),
-                "environment variable FOO is not set but is referenced in the config"
-            );
-        }
-
-        #[test]
-        fn colon_question_passes_through_value_when_set_and_nonempty() {
-            assert_eq!(
-                expand("${FOO:?msg}", &[("FOO", "real")]).expect("parses"),
-                "real"
-            );
-        }
-
-        #[test]
-        fn question_errors_only_when_unset() {
-            let err = expand("${FOO?custom message}", &[]).expect_err("FOO is not set");
-            assert_eq!(err.to_string(), "custom message");
-        }
-
-        #[test]
-        fn question_passes_through_empty_value_without_error() {
-            assert_eq!(
-                expand("${FOO?custom message}", &[("FOO", "")]).expect("FOO is set to empty"),
-                ""
-            );
-        }
-
-        #[test]
-        fn colon_plus_uses_alt_when_set_and_nonempty() {
-            assert_eq!(
-                expand("${FOO:+alt}", &[("FOO", "real")]).expect("parses"),
-                "alt"
-            );
-        }
-
-        #[test]
-        fn colon_plus_is_empty_when_unset() {
-            assert_eq!(expand("${FOO:+alt}", &[]).expect("parses"), "");
-        }
-
-        #[test]
-        fn colon_plus_is_empty_when_set_but_empty() {
-            assert_eq!(expand("${FOO:+alt}", &[("FOO", "")]).expect("parses"), "");
-        }
-
-        #[test]
-        fn plus_uses_alt_when_set_even_if_empty() {
-            assert_eq!(expand("${FOO+alt}", &[("FOO", "")]).expect("parses"), "alt");
-        }
-
-        #[test]
-        fn plus_is_empty_when_unset() {
-            assert_eq!(expand("${FOO+alt}", &[]).expect("parses"), "");
-        }
-
-        #[test]
-        fn real_process_env_wins_over_env_map() {
-            // PATH is guaranteed to be set in any process — no need to mutate
-            // the real environment to prove precedence: if the map won, the
-            // result would match the fake value below.
-            let out = expand("${PATH}", &[("PATH", "definitely_not_the_real_path")])
-                .expect("PATH is set in the real environment");
-            assert_ne!(out, "definitely_not_the_real_path");
-        }
-    }
+    mod expand_env;
 
     /// `db` is a plugin group: `default_db` keeps its meaning through the rule
     /// every plugin group's `default_<group>` follows.
