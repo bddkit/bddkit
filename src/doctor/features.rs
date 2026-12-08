@@ -1,10 +1,11 @@
-//! The stages of `doctor` that read the feature files: `steps` and `scheduling`,
-//! and the hints under the `steps` row.
+//! The stages of `doctor` that read the feature files: `steps`, `requires` and
+//! `scheduling`, and the hints under the `steps` row.
 
 use super::{
     Report, Status, Unmarked, deprecated_hints, exported, include_call, left_behind, load_included,
     unmarked_names, unserved_group, written_names,
 };
+use crate::runner::requires::Unmet;
 use crate::steps::StepTarget;
 use crate::{config, feature, validate};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,9 +13,9 @@ use std::sync::Arc;
 
 type Loaded = Vec<Arc<feature::LoadedFeature>>;
 
-/// The two stages that read the feature files: every step matched against the
-/// registry, and the scheduling tags `run` parses after it. The files are
-/// discovered and loaded once for both.
+/// The stages that read the feature files: every step matched against the
+/// registry, the unmet requirements, and the scheduling tags `run` parses after
+/// them. The files are discovered and loaded once for all of them.
 ///
 /// A `.feature` that will not parse is one finding, not the end of the stage:
 /// a suite of forty files must not hide thirty-nine behind the first bad one.
@@ -101,6 +102,9 @@ pub(super) fn check_features(
         report.push("steps", None, Status::Ok, &steps_detail(&loaded, registry));
     }
 
+    // `run` looks at the requirements here, over the rows it selects.
+    push_requires(report, cfg, &loaded, &selection);
+
     // The one pre-run check that lives past `validate::check`. `run` calls
     // `build_chains` and exits 2 on a malformed `@priority`/`@serial`/`@requires`, so a
     // `doctor` that stops at the steps would certify a suite that cannot start.
@@ -112,6 +116,31 @@ pub(super) fn check_features(
         Err(error) => report.push("scheduling", None, Status::Failed, &error),
     }
     unmarked
+}
+
+/// One row per unmet requirement with its files: a hint, since `run` skips
+/// those rows and goes on, and a failure under `fail_on_skip`, where it exits 2.
+fn push_requires(
+    report: &mut Report,
+    cfg: &config::Config,
+    loaded: &Loaded,
+    selection: &feature::TagFilter,
+) {
+    let status = if cfg.fail_on_skip {
+        Status::Failed
+    } else {
+        Status::Warning
+    };
+    for (name, missing) in Unmet::for_config(loaded, selection, cfg).iter() {
+        let mut detail = missing.state.to_string();
+        for path in &missing.files {
+            detail.push('\n');
+            detail.push_str(&feature::display_path(path));
+        }
+        // `push` masks the detail only.
+        let name = crate::privacy::mask_text(&name);
+        report.push("requires", Some(&name), status, &detail);
+    }
 }
 
 /// The files that load, and one `(file, message)` per file that does not.

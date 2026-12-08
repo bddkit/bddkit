@@ -26,17 +26,11 @@ fn run(dir: &Path, env: &[(&str, &str)]) -> Output {
 }
 
 fn run_with(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bddkit"));
-    isolate_telemetry(&mut command)
-        .current_dir(dir)
-        .env_remove("B2B_CLIENT_ID")
-        .env_remove("BDDKIT_FAIL_ON_SKIP")
-        .args(["run", "--bddkit-dir", ".bddkit"])
-        .args(["--junit", "junit.xml", "--cucumber-json", "cucumber.json"])
-        .args(["--events", "run.ndjson"])
-        .args(args)
-        .envs(env.iter().copied());
-    command.output().expect("run bddkit")
+    let mut all = vec!["run", "--bddkit-dir", ".bddkit"];
+    all.extend(["--junit", "junit.xml", "--cucumber-json", "cucumber.json"]);
+    all.extend(["--events", "run.ndjson"]);
+    all.extend_from_slice(args);
+    bddkit(dir, &all, env)
 }
 
 fn read(dir: &Path, name: &str) -> String {
@@ -328,4 +322,132 @@ fn fail_on_skip_lets_a_run_with_nothing_to_skip_start() {
     let text = combined(&out);
     assert_eq!(out.status.code(), Some(0), "unselected lines: {text}");
     assert!(text.contains("scenarios: 1, failed: 0"), "{text}");
+}
+
+fn bddkit(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bddkit"));
+    isolate_telemetry(&mut command)
+        .current_dir(dir)
+        .env_remove("B2B_CLIENT_ID")
+        .env_remove("BDDKIT_FAIL_ON_SKIP")
+        .args(args)
+        .envs(env.iter().copied());
+    command.output().expect("run bddkit")
+}
+
+/// `a.feature` runs one row of three; nothing of `b.feature` runs.
+fn two_files(name: &str) -> PathBuf {
+    let dir = project(
+        name,
+        "Feature: mixed\n  \
+         @requires(env:B2B_CLIENT_ID)\n  Scenario: needs it\n    \
+         Given set variable \"a\" to \"1\"\n  \
+         Scenario Outline: row <n>\n    Given set variable \"a\" to \"<n>\"\n    \
+         Examples:\n      | n |\n      | 1 |\n    \
+         @slow @requires(env:B2B_CLIENT_ID)\n    Examples:\n      | n |\n      | 2 |\n",
+    );
+    std::fs::write(dir.join("features/b.feature"), TAGGED_FILE).expect("feature");
+    dir
+}
+
+#[test]
+fn list_marks_what_would_be_skipped() {
+    let dir = two_files("list");
+    let out = bddkit(&dir, &["list"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", combined(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!(
+            "features/a.feature:3  needs it  (skip: {REASON})\n\
+             features/a.feature:9  row <n> [1]\n\
+             features/a.feature:13  row <n> [2]  (skip: {REASON})\n\
+             features/b.feature  (skip: {REASON})\n"
+        )
+    );
+
+    let out = bddkit(&dir, &["list", "--json"], &[]);
+    let json: Value = serde_json::from_slice(&out.stdout).expect("json");
+    let (a, b) = (&json["files"][0], &json["files"][1]);
+    assert_eq!(a["skip"], Value::Null);
+    assert_eq!(a["scenarios"][0]["skip"], REASON);
+    assert_eq!(a["scenarios"][1]["skip"], Value::Null);
+    assert_eq!(a["scenarios"][2]["skip"], REASON);
+    assert_eq!(b["skip"], REASON);
+    assert_eq!(b["scenarios"][1]["skip"], REASON);
+
+    // A typed `:LINE` keeps its line: the bare path would run the whole file.
+    let out = bddkit(&dir, &["list", "features/b.feature:5"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("features/b.feature:5  first  (skip: {REASON})\n")
+    );
+
+    let out = bddkit(&dir, &["list-all", "bddkit.yaml"], &[]);
+    let all = combined(&out);
+    assert!(
+        all.contains(&format!("b.feature  (skip: {REASON})")),
+        "{all}"
+    );
+
+    let met = bddkit(&dir, &["list", "--json"], &[("B2B_CLIENT_ID", "x")]);
+    assert!(!combined(&met).contains("\"skip\""), "{}", combined(&met));
+}
+
+#[test]
+fn doctor_names_each_unmet_requirement_and_its_files() {
+    let dir = two_files("doctor");
+    let doctor = |args: &[&str], env: &[(&str, &str)]| {
+        let mut all = vec!["doctor", "--bddkit-dir", ".bddkit"];
+        all.extend_from_slice(args);
+        let out = bddkit(&dir, &all, env);
+        (out.status.code(), combined(&out))
+    };
+    let row = "requires env B2B_CLIENT_ID\n      not set\n      \
+               features/a.feature\n      features/b.feature\n";
+    let (code, text) = doctor(&[], &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains(&format!("! {row}")), "{text}");
+
+    let (code, text) = doctor(&["--fail-on-skip"], &[]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains(&format!("✗ {row}")), "{text}");
+    let (code, _) = doctor(&[], &[("BDDKIT_FAIL_ON_SKIP", "1")]);
+    assert_eq!(code, Some(1));
+
+    let (code, text) = doctor(&["--fail-on-skip"], &[("B2B_CLIENT_ID", "x")]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(!text.contains("requires env"), "{text}");
+
+    std::fs::write(
+        dir.join("bddkit.yaml"),
+        "paths: [features]\nresources: {}\nfail_on_skip: true\n",
+    )
+    .expect("config");
+    std::fs::write(
+        dir.join("features/b.feature"),
+        "@requires(cmd:bddkit-no-such-program)\nFeature: c\n  Scenario: one\n    \
+         Given set variable \"a\" to \"1\"\n",
+    )
+    .expect("feature");
+    let (code, text) = doctor(&[], &[]);
+    assert_eq!(code, Some(1), "{text}");
+    let cmd = "✗ requires cmd bddkit-no-such-program\n      not found\n      features/b.feature\n";
+    assert!(text.contains(cmd), "{text}");
+
+    // The config's `tags` leave every tagged row out, as they would in a run.
+    std::fs::write(
+        dir.join("bddkit.yaml"),
+        "paths: [features/a.feature]\nresources: {}\nfail_on_skip: true\ntags: [other]\n",
+    )
+    .expect("config");
+    std::fs::write(
+        dir.join("features/a.feature"),
+        "Feature: f\n  @other\n  Scenario: runs\n    Given set variable \"a\" to \"1\"\n  \
+         @requires(env:B2B_CLIENT_ID)\n  Scenario: left out\n    \
+         Given set variable \"a\" to \"1\"\n",
+    )
+    .expect("feature");
+    let (code, text) = doctor(&[], &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(!text.contains("requires env"), "{text}");
 }

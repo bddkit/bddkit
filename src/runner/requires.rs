@@ -4,13 +4,14 @@
 
 use super::RunContext;
 use super::results::report_tags;
-use crate::config::Environment;
+use crate::config::{Config, Environment};
 use crate::feature::{
     ExpandedScenario, ExpandedStep, LoadedFeature, ScenarioRef, TagFilter, display_path,
 };
 use crate::report::{ScenarioResult, StepResult, StepStatus};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -57,11 +58,30 @@ pub(super) fn check_tags(lf: &LoadedFeature) -> Result<(), String> {
     Ok(())
 }
 
-/// The requirements of the run that do not hold, each with its reason.
+/// The requirements of the run that do not hold.
 #[derive(Debug, Default)]
-pub struct Unmet(BTreeMap<Requirement, String>);
+pub struct Unmet(BTreeMap<Requirement, Missing>);
+
+/// Why a requirement does not hold, and the files with a selected row that has it.
+#[derive(Debug)]
+pub struct Missing {
+    pub reason: String,
+    /// The reason without the requirement it names.
+    pub state: &'static str,
+    pub files: BTreeSet<PathBuf>,
+}
 
 impl Unmet {
+    /// [`Unmet::check`] against what this process and the config see.
+    pub fn for_config<'a>(
+        files: impl IntoIterator<Item = &'a Arc<LoadedFeature>>,
+        filter: &TagFilter,
+        cfg: &Config,
+    ) -> Self {
+        let path = std::env::var_os("PATH");
+        Self::check(files, filter, &cfg.environment, path.as_deref())
+    }
+
     /// Looks at every requirement a selected row carries, each one once.
     /// `path` is the process `PATH`; the `.env` layers do not reach it.
     pub fn check<'a>(
@@ -70,36 +90,63 @@ impl Unmet {
         environment: &Environment,
         path: Option<&OsStr>,
     ) -> Self {
-        let mut wanted = BTreeSet::new();
+        let mut wanted: BTreeMap<Requirement, BTreeSet<PathBuf>> = BTreeMap::new();
         for lf in files {
             for sc in lf.scenarios() {
                 let rows = lf.expand(sc.scenario);
                 let selected = rows
                     .iter()
                     .filter(|ex| lf.selects_row(filter, sc.scenario, ex));
-                wanted.extend(selected.flat_map(|ex| requirements(lf, sc, ex)));
+                for requirement in selected.flat_map(|ex| requirements(lf, sc, ex)) {
+                    wanted
+                        .entry(requirement)
+                        .or_default()
+                        .insert(lf.path.clone());
+                }
             }
         }
-        let unmet = wanted.into_iter().filter_map(|requirement| {
-            let reason = match &requirement {
-                Requirement::Env(name) => (environment.get(name).is_none())
-                    .then(|| format!("requires env {name} (not set)")),
-                Requirement::Cmd(name) => (!crate::external::on_path(name, path))
-                    .then(|| format!("requires cmd {name} (not found)")),
+        let unmet = wanted.into_iter().filter_map(|(requirement, files)| {
+            let (met, kind, name, state) = match &requirement {
+                Requirement::Env(name) => (environment.get(name).is_some(), "env", name, "not set"),
+                Requirement::Cmd(name) => (
+                    crate::external::on_path(name, path),
+                    "cmd",
+                    name,
+                    "not found",
+                ),
             };
-            reason.map(|reason| (requirement, reason))
+            let reason = (!met).then(|| format!("requires {kind} {name} ({state})"))?;
+            Some((
+                requirement,
+                Missing {
+                    reason,
+                    state,
+                    files,
+                },
+            ))
         });
         Self(unmet.collect())
     }
 
     /// The reason of each requirement that does not hold, each once.
     pub fn reasons(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.0.values().map(String::as_str)
+        self.0.values().map(|missing| missing.reason.as_str())
+    }
+
+    /// Each one as `env NAME` or `cmd NAME`, with what is known about it.
+    pub fn iter(&self) -> impl Iterator<Item = (String, &Missing)> {
+        self.0.iter().map(|(requirement, missing)| {
+            let name = match requirement {
+                Requirement::Env(name) => format!("env {name}"),
+                Requirement::Cmd(name) => format!("cmd {name}"),
+            };
+            (name, missing)
+        })
     }
 
     /// Why the row is skipped, `None` when it runs. Every unmet requirement is
     /// named, in a fixed order.
-    pub(super) fn reason(
+    pub(crate) fn reason(
         &self,
         lf: &LoadedFeature,
         sc: ScenarioRef<'_>,
@@ -110,7 +157,7 @@ impl Unmet {
         }
         let reasons: Vec<&str> = requirements(lf, sc, ex)
             .iter()
-            .filter_map(|r| self.0.get(r).map(String::as_str))
+            .filter_map(|r| self.0.get(r).map(|missing| missing.reason.as_str()))
             .collect();
         (!reasons.is_empty()).then(|| reasons.join("; "))
     }

@@ -19,7 +19,7 @@ pub struct SettingsArgs {
     /// How many feature files run at once [default: $BDDKIT_CONCURRENCY, else the config's `concurrency`]
     #[arg(long)]
     pub concurrency: Option<usize>,
-    /// Exit 2 before the run when a selected scenario has an unmet `@requires`; `run` only for now [default: $BDDKIT_FAIL_ON_SKIP, else the config's `fail_on_skip`]
+    /// Exit 2 before the run when a selected scenario has an unmet `@requires`; `doctor` fails the row instead [default: $BDDKIT_FAIL_ON_SKIP, else the config's `fail_on_skip`]
     #[arg(long = "fail-on-skip", num_args = 0..=1, require_equals = true, default_missing_value = "true", action = clap::ArgAction::Set)]
     pub fail_on_skip: Option<bool>,
     /// Directories of macro YAML files, replacing the config's `macro_paths` (comma-separated) [default: $BDDKIT_MACRO_PATHS]
