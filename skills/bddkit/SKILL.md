@@ -30,7 +30,7 @@ A git worktree lacks the git-ignored `*.local` `.env` layers. Pass `--env-local-
 
 ## Check and run
 
-`bddkit doctor` after every edit: exit 0 clean, 1 findings, no network; `!` rows are warnings, which leave exit 0. `bddkit run [paths] [--tag t]`:
+`bddkit doctor` after every edit: exit 0 clean, 1 findings, no network; `!` rows are warnings, which leave exit 0. `bddkit run [paths] [--tag t] [--tag=~t to exclude]`:
 
 | Exit | Meaning | Do |
 |---|---|---|

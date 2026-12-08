@@ -654,8 +654,8 @@ struct RunArgs {
     /// Run only these directories or .feature files instead of the config's `paths`;
     /// a file may end in `:LINE` or `:LINE#ROW` to run only that scenario or example row
     paths: Vec<PathBuf>,
-    /// Run only scenarios with one of these tags (repeatable); replaces the
-    /// config's `tags` [default: $BDDKIT_TAG, comma-separated]
+    /// Run only scenarios with one of these tags (repeatable), `--tag=~name`
+    /// excludes; replaces the config's `tags` [default: $BDDKIT_TAG, comma-separated]
     #[arg(long = "tag")]
     tags: Vec<String>,
     #[command(flatten)]

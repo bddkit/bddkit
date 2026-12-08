@@ -22,8 +22,8 @@ pub struct ListArgs {
     /// List only these directories or .feature files instead of the config's `paths`;
     /// a file may end in `:LINE` or `:LINE#ROW`, as for `run`
     paths: Vec<PathBuf>,
-    /// List only scenarios with one of these tags (repeatable); replaces the
-    /// config's `tags` [default: $BDDKIT_TAG, comma-separated]
+    /// List only scenarios with one of these tags (repeatable), `--tag=~name`
+    /// excludes; replaces the config's `tags` [default: $BDDKIT_TAG, comma-separated]
     #[arg(long = "tag")]
     tags: Vec<String>,
     #[command(flatten)]
@@ -185,7 +185,7 @@ pub struct ListAllArgs {
     /// Every config to list, each as `list --config <file>` would
     #[arg(required = true, num_args = 1..)]
     configs: Vec<PathBuf>,
-    /// List only scenarios with one of these tags (repeatable); applies to every config
+    /// List only scenarios with one of these tags (repeatable), `--tag=~name` excludes; applies to every config
     #[arg(long = "tag")]
     tags: Vec<String>,
     #[command(flatten)]
