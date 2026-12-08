@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.4](https://github.com/bddkit/bddkit/compare/v0.6.3...v0.6.4) - 2026-12-08
+
+### Added
+
+- *(select)* --tag=~name excludes scenarios ([#337](https://github.com/bddkit/bddkit/pull/337))
+- *(requires)* list and doctor show what would be skipped ([#336](https://github.com/bddkit/bddkit/pull/336))
+- *(requires)* fail_on_skip makes an unmet requirement exit 2 ([#335](https://github.com/bddkit/bddkit/pull/335))
+- *(requires)* skip a scenario whose @requires is not met ([#334](https://github.com/bddkit/bddkit/pull/334))
+
+### Other
+
+- *(runner)* move the file result helpers into runner/results.rs
+- update the plugin index's ABI map
+
 ## [0.6.3](https://github.com/bddkit/bddkit/compare/v0.6.2...v0.6.3) - 2026-12-07
 
 ### Added
