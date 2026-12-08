@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub(crate) mod source;
+mod tag_filter;
+pub use tag_filter::TagFilter;
 
 #[derive(Debug, Clone)]
 pub struct ExpandedStep {
@@ -107,38 +109,6 @@ fn parse_line_sels(tail: &str) -> Option<Vec<LineSel>> {
 /// never changes what a tester can paste back into `bddkit run`.
 pub fn display_path(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
-}
-
-/// Selects scenarios by tag. An empty filter lets everything through.
-pub struct TagFilter {
-    wanted: Vec<String>,
-}
-
-impl TagFilter {
-    pub fn new(tags: &[String]) -> Self {
-        Self {
-            wanted: tags.iter().map(|t| strip_at(t).to_string()).collect(),
-        }
-    }
-
-    /// A scenario is selected if it carries at least one of the requested tags.
-    pub fn matches(&self, tags: &[String]) -> bool {
-        self.wanted.is_empty()
-            || tags
-                .iter()
-                .any(|t| self.wanted.iter().any(|w| w == strip_at(t)))
-    }
-
-    /// Whether the row from the `Examples` block on `examples_line` (`None` for
-    /// a plain scenario) is selected: the scenario's tags or its block's.
-    pub fn selects_row(&self, sc: &gherkin::Scenario, examples_line: Option<usize>) -> bool {
-        self.matches(&sc.tags)
-            || sc
-                .examples
-                .iter()
-                .filter(|ex| Some(ex.position.line) == examples_line)
-                .any(|ex| self.matches(&ex.tags))
-    }
 }
 
 /// A leading `@` is optional on both sides: `--tag smoke` and `--tag @smoke`
@@ -1005,56 +975,6 @@ Feature: f
         assert_eq!(e.len(), 1);
         let t = e[0].steps[0].table.as_ref().unwrap();
         assert_eq!(t[1], vec!["email".to_string(), "a@b.net".to_string()]);
-    }
-
-    mod tag_filter {
-        use super::super::TagFilter;
-
-        #[test]
-        fn an_empty_filter_matches_every_scenario() {
-            let f = TagFilter::new(&[]);
-            assert!(f.matches(&[]));
-        }
-
-        #[test]
-        fn matches_when_one_of_the_wanted_tags_is_present() {
-            let f = TagFilter::new(&["smoke".to_string(), "slow".to_string()]);
-            assert!(f.matches(&["slow".to_string()]));
-        }
-
-        #[test]
-        fn a_leading_at_sign_is_optional_on_the_argument() {
-            let f = TagFilter::new(&["@smoke".to_string()]);
-            assert!(f.matches(&["smoke".to_string()]));
-        }
-
-        #[test]
-        fn a_leading_at_sign_is_optional_on_the_gherkin_tag() {
-            let f = TagFilter::new(&["smoke".to_string()]);
-            assert!(f.matches(&["@smoke".to_string()]));
-        }
-
-        #[test]
-        fn matches_a_scenario_that_carries_several_tags() {
-            let f = TagFilter::new(&["slow".to_string()]);
-            assert!(f.matches(&[
-                "@billing".to_string(),
-                "@slow".to_string(),
-                "@wip".to_string(),
-            ]));
-        }
-
-        #[test]
-        fn an_untagged_scenario_is_rejected_by_a_non_empty_filter() {
-            let f = TagFilter::new(&["smoke".to_string()]);
-            assert!(!f.matches(&[]));
-        }
-
-        #[test]
-        fn an_unrelated_tag_does_not_match() {
-            let f = TagFilter::new(&["smoke".to_string()]);
-            assert!(!f.matches(&["wip".to_string()]));
-        }
     }
 
     mod serial_tag {

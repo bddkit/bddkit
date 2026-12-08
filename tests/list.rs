@@ -160,12 +160,46 @@ fn list_selects_exactly_what_run_runs() {
         vec!["--tag", "fast"],
         vec!["--tag", "auth"],
         vec!["--tag", "other"],
+        vec!["--tag=~fast"],
+        vec!["--tag=auth", "--tag=~fast"],
         vec![row.as_str()],
     ] {
         let ran = p.ran(&args);
         assert!(!ran.is_empty());
         assert_eq!(listed(&p.list_json(&args)), ran, "args {args:?}");
     }
+}
+
+#[test]
+fn an_excluded_tag_leaves_every_other_scenario() {
+    let p = Project::new("exclude", NONE);
+    let all = listed(&p.list_json(&[]));
+    let fast = listed(&p.list_json(&["--tag=fast"]));
+    assert!(!fast.is_empty());
+    let rest: Vec<_> = all.into_iter().filter(|s| !fast.contains(s)).collect();
+    assert_eq!(p.ran(&["--tag=~fast"]), rest);
+}
+
+#[test]
+fn the_config_and_the_variable_exclude_too() {
+    let p = Project::new("exclude-config", "tags: [\"~fast\"]\nresources: {}\n");
+    // `--tag` replaces the config's list, which gives the unfiltered sets.
+    let fast = listed(&p.list_json(&["--tag=fast"]));
+    let all = listed(&p.list_json(&["--tag=auth"]));
+    let rest: Vec<_> = all.into_iter().filter(|s| !fast.contains(s)).collect();
+    assert!(!fast.is_empty() && !rest.is_empty());
+    assert_eq!(listed(&p.list_json(&[])), rest);
+
+    let out = Command::new(env!("CARGO_BIN_EXE_bddkit"))
+        .args(["list", "--json", "--config"])
+        .arg(p.0.join("cfg.yaml"))
+        .env("BDDKIT_DIR", p.0.join("no-plugins"))
+        .env("BDDKIT_TAG", "auth,~fast")
+        .output()
+        .expect("list");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let json = serde_json::from_slice(&out.stdout).expect("stdout is JSON");
+    assert_eq!(listed(&json), rest);
 }
 
 #[test]
