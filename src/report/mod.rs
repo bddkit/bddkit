@@ -108,6 +108,19 @@ impl FileResult {
     }
 }
 
+/// The reasons of several skipped rows as one: each requirement once, in the
+/// order first seen. A tag cannot hold a space, so `; ` only ever separates two
+/// reasons.
+pub fn distinct_reasons<'a>(reasons: impl IntoIterator<Item = &'a str>) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let distinct: Vec<&str> = reasons
+        .into_iter()
+        .flat_map(|why| why.split("; "))
+        .filter(|reason| seen.insert(*reason))
+        .collect();
+    distinct.join("; ")
+}
+
 /// Collects a whole file's output into one string. The caller prints it with one
 /// `print!`: under a parallel run, line-by-line printing from eight workers
 /// gets interleaved right in the middle of a failed request's dump.
@@ -116,17 +129,8 @@ pub fn render_file(r: &FileResult) -> String {
     // A file nothing of which ran is its SKIP line alone: a ✓ would read as
     // a pass.
     if r.skipped() > 0 && r.ran() == 0 {
-        // Each requirement once, in the order first seen. A tag cannot hold a
-        // space, so `; ` only ever separates two reasons.
-        let mut seen = std::collections::HashSet::new();
-        let reasons: Vec<&str> = r
-            .scenarios
-            .iter()
-            .filter_map(|s| s.skipped.as_deref())
-            .flat_map(|why| why.split("; "))
-            .filter(|reason| seen.insert(*reason))
-            .collect();
-        return format!("SKIP {}: {}\n", display_path(&r.path), reasons.join("; "));
+        let reasons = distinct_reasons(r.scenarios.iter().filter_map(|s| s.skipped.as_deref()));
+        return format!("SKIP {}: {}\n", display_path(&r.path), reasons);
     }
     let mut out = format!(
         "  {mark} {} — scenarios: {}\n",

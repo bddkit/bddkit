@@ -106,7 +106,7 @@ fn refuse_unmet(
     filter: &feature::TagFilter,
     cfg: &config::Config,
 ) -> bool {
-    let unmet = unmet_requirements(loaded, filter, cfg);
+    let unmet = runner::requires::Unmet::for_config(loaded, filter, cfg);
     let reasons = unmet.reasons();
     if reasons.len() == 0 {
         return false;
@@ -119,19 +119,6 @@ fn refuse_unmet(
         eprintln!("SKIP {}", privacy::mask_text(reason));
     }
     true
-}
-
-fn unmet_requirements<'a>(
-    files: impl IntoIterator<Item = &'a Arc<feature::LoadedFeature>>,
-    filter: &feature::TagFilter,
-    cfg: &config::Config,
-) -> runner::requires::Unmet {
-    runner::requires::Unmet::check(
-        files,
-        filter,
-        &cfg.environment,
-        std::env::var_os("PATH").as_deref(),
-    )
 }
 
 /// A plugin group that asked for `eager_init` is connected here, so an
@@ -337,7 +324,11 @@ pub(super) fn run_context(
     artifacts: Arc<crate::artifacts::Artifacts>,
     chains: &[runner::Chain],
 ) -> runner::RunContext {
-    let unmet = unmet_requirements(chains.iter().flat_map(|chain| &chain.files), &filter, cfg);
+    let unmet = runner::requires::Unmet::for_config(
+        chains.iter().flat_map(|chain| &chain.files),
+        &filter,
+        cfg,
+    );
     let mut ctx = runner::RunContext::new(
         registry,
         Arc::clone(generator),

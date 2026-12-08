@@ -18,3 +18,13 @@ Feature: A scenario whose requirement is not met is skipped, and every output sa
     When I run the command "${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/requires/bddkit.yaml --fail-on-skip"
     Then the command exit code is 2
     And the command error output contains "SKIP requires env BDDKIT_SELFTEST_UNSET (not set)"
+
+  Scenario: list and doctor say what would be skipped before the run
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} list --config selftest/fixtures/requires/bddkit.yaml"
+    Then the command exit code is 0
+    And the command output contains "needs a variable  (skip: requires env BDDKIT_SELFTEST_UNSET (not set))"
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} doctor --config selftest/fixtures/requires/bddkit.yaml"
+    Then the command exit code is 0
+    And the command output contains "requires env BDDKIT_SELFTEST_UNSET"
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} doctor --config selftest/fixtures/requires/bddkit.yaml --fail-on-skip"
+    Then the command exit code is 1

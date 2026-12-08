@@ -6,8 +6,9 @@
 //! cannot disagree about a file that does. It stops where `run` would load plugins: no registry, no step
 //! check, no socket. That is `doctor`'s job.
 
+use crate::runner::requires::Unmet;
 use crate::select::{Selected, Unparsed};
-use crate::{config, events, feature, privacy, settings};
+use crate::{config, events, feature, privacy, report, settings};
 use anyhow::Result;
 use clap::Args;
 use serde_json::{Value, json};
@@ -115,7 +116,7 @@ fn list_files(
     }
     let redactor = privacy::Redactor::new(&privacy, privacy::recorded());
     let mut trace = events::Trace::off();
-    trace.set_redactor(redactor);
+    trace.set_redactor(redactor.clone());
 
     let filter = feature::TagFilter::new(&cfg.tags);
     let selected = if paths.is_empty() {
@@ -126,27 +127,57 @@ fn list_files(
     let loaded = crate::select::select_listed(selected, !paths.is_empty(), &filter)?
         .map_err(anyhow::Error::msg)?;
 
+    let files = loaded.iter().filter_map(|selected| match selected {
+        Selected::File(lf) => Some(lf),
+        Selected::Unparsed(_) => None,
+    });
+    let unmet = Unmet::for_config(files, &filter, &cfg);
+
     Ok(loaded
         .iter()
-        .map(|selected| {
-            let lf = match selected {
-                Selected::File(lf) => lf,
-                Selected::Unparsed(broken) => return unparsed_file(broken),
-            };
-            let mut scenarios = Vec::new();
-            for sc in lf.scenarios() {
-                for ex in lf.expand(sc.scenario) {
-                    if lf.selects_row(&filter, sc.scenario, &ex) {
-                        scenarios.push(trace.scenario_fields(lf, sc, &ex));
-                    }
-                }
-            }
-            let mut file = trace.file_fields(lf);
-            file["file"] = feature::display_path(&lf.path).into();
-            file["scenarios"] = scenarios.into();
-            file
+        .map(|selected| match selected {
+            Selected::File(lf) => listed_file(lf, &filter, &trace, &unmet, &redactor),
+            Selected::Unparsed(broken) => unparsed_file(broken),
         })
         .collect())
+}
+
+/// One file and its selected rows. A row a run would skip has `skip`, and so
+/// does the file when it is listed whole and that is every row of it.
+fn listed_file(
+    lf: &feature::LoadedFeature,
+    filter: &feature::TagFilter,
+    trace: &events::Trace,
+    unmet: &Unmet,
+    redactor: &privacy::Redactor,
+) -> Value {
+    let mut scenarios = Vec::new();
+    let mut skipped = Vec::new();
+    // A `:LINE` argument left out a row the tags keep.
+    let mut narrowed = false;
+    for sc in lf.scenarios() {
+        for ex in lf.expand(sc.scenario) {
+            if !lf.selects_row(filter, sc.scenario, &ex) {
+                narrowed |= filter.selects_row(sc.scenario, ex.examples_line);
+                continue;
+            }
+            let mut fields = trace.scenario_fields(lf, sc, &ex);
+            if let Some(why) = unmet.reason(lf, sc, &ex) {
+                let why = redactor.mask(&why);
+                fields["skip"] = why.clone().into();
+                skipped.push(why);
+            }
+            scenarios.push(fields);
+        }
+    }
+    let mut file = trace.file_fields(lf);
+    file["file"] = feature::display_path(&lf.path).into();
+    // Not for a narrowed file: its bare path would run what was left out.
+    if !narrowed && !scenarios.is_empty() && skipped.len() == scenarios.len() {
+        file["skip"] = report::distinct_reasons(skipped.iter().map(String::as_str)).into();
+    }
+    file["scenarios"] = scenarios.into();
+    file
 }
 
 #[derive(Args)]
@@ -289,7 +320,8 @@ fn unparsed_file(broken: &Unparsed) -> Value {
 
 /// `--json`: one line, like the error object. Text: one line per scenario,
 /// `file:LINE  name`; the line is the example row's when it has one, so it can
-/// be pasted back into `run`.
+/// be pasted back into `run`. A row a run would skip ends in `(skip: …)`, and a
+/// file with nothing else is that mark alone.
 fn print(list: &Value, json: bool) -> std::io::Result<()> {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
@@ -317,14 +349,22 @@ fn write_files(
             }
             continue;
         }
+        if let Some(why) = file["skip"].as_str() {
+            writeln!(out, "{path}  (skip: {why})")?;
+            continue;
+        }
         for scenario in file["scenarios"].as_array().into_iter().flatten() {
             let line = scenario["row_line"].as_u64().or(scenario["line"].as_u64());
-            writeln!(
+            write!(
                 out,
                 "{path}:{}  {}",
                 line.unwrap_or_default(),
                 scenario["name"].as_str().unwrap_or_default()
             )?;
+            if let Some(why) = scenario["skip"].as_str() {
+                write!(out, "  (skip: {why})")?;
+            }
+            writeln!(out)?;
         }
     }
     Ok(())
