@@ -13,3 +13,8 @@ Feature: A scenario whose requirement is not met is skipped, and every output sa
     Then the command output contains "2"
     When I run the command "grep scenario_skipped selftest/out/requires.ndjson"
     Then the command output contains "requires env BDDKIT_SELFTEST_UNSET (not set)"
+
+  Scenario: fail_on_skip refuses the run and names what is missing
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/requires/bddkit.yaml --fail-on-skip"
+    Then the command exit code is 2
+    And the command error output contains "SKIP requires env BDDKIT_SELFTEST_UNSET (not set)"

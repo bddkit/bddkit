@@ -19,6 +19,9 @@ pub struct SettingsArgs {
     /// How many feature files run at once [default: $BDDKIT_CONCURRENCY, else the config's `concurrency`]
     #[arg(long)]
     pub concurrency: Option<usize>,
+    /// Exit 2 before the run when a selected scenario has an unmet `@requires`; `run` only for now [default: $BDDKIT_FAIL_ON_SKIP, else the config's `fail_on_skip`]
+    #[arg(long = "fail-on-skip", num_args = 0..=1, require_equals = true, default_missing_value = "true", action = clap::ArgAction::Set)]
+    pub fail_on_skip: Option<bool>,
     /// Directories of macro YAML files, replacing the config's `macro_paths` (comma-separated) [default: $BDDKIT_MACRO_PATHS]
     #[arg(long = "macro-paths", value_delimiter = ',')]
     pub macro_paths: Option<Vec<PathBuf>>,
@@ -54,6 +57,7 @@ pub struct Overrides {
     pub polling_timeout_secs: Option<u64>,
     pub polling_interval_ms: Option<u64>,
     pub fail_fast: Option<bool>,
+    pub fail_on_skip: Option<bool>,
     pub tags: Option<Vec<String>>,
 }
 
@@ -120,6 +124,11 @@ pub fn resolve(
             .filter(|l| !l.is_empty())
     };
     let paths = |l: Vec<String>| l.into_iter().map(PathBuf::from).collect();
+    let flag = |name: &str| {
+        get(name)
+            .map(|v| crate::privacy::env_bool(name, &v))
+            .transpose()
+    };
     Ok(Overrides {
         concurrency: num(
             args.concurrency,
@@ -142,9 +151,8 @@ pub fn resolve(
             "BDDKIT_OPTIONS_POLLING_INTERVAL_MS",
             get("BDDKIT_OPTIONS_POLLING_INTERVAL_MS"),
         )?,
-        fail_fast: get("BDDKIT_FAIL_FAST")
-            .map(|v| crate::privacy::env_bool("BDDKIT_FAIL_FAST", &v))
-            .transpose()?,
+        fail_fast: flag("BDDKIT_FAIL_FAST")?,
+        fail_on_skip: args.fail_on_skip.or(flag("BDDKIT_FAIL_ON_SKIP")?),
         tags: list("BDDKIT_TAG"),
     })
 }
@@ -192,6 +200,9 @@ impl Config {
         }
         if let Some(v) = o.fail_fast {
             self.fail_fast = v;
+        }
+        if let Some(v) = o.fail_on_skip {
+            self.fail_on_skip = v;
         }
         if let Some(v) = &o.tags {
             self.tags.clone_from(v);
@@ -273,6 +284,7 @@ mod tests {
     fn a_malformed_variable_names_itself() {
         for (name, value) in [
             ("BDDKIT_FAIL_FAST", "yes"),
+            ("BDDKIT_FAIL_ON_SKIP", "yes"),
             ("BDDKIT_CONCURRENCY", "many"),
             ("BDDKIT_OPTIONS_POLLING_TIMEOUT_SECS", "-1"),
         ] {

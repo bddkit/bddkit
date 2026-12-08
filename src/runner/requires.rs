@@ -92,6 +92,11 @@ impl Unmet {
         Self(unmet.collect())
     }
 
+    /// The reason of each requirement that does not hold, each once.
+    pub fn reasons(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.0.values().map(String::as_str)
+    }
+
     /// Why the row is skipped, `None` when it runs. Every unmet requirement is
     /// named, in a fixed order.
     pub(super) fn reason(
