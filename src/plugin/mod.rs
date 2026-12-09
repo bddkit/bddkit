@@ -294,8 +294,7 @@ impl Plugins {
         out
     }
 
-    /// Every step as `bddkit steps list` shows it. Separate from `steps()`,
-    /// which feeds the registry and needs indices instead of the help text.
+    /// Every step as `bddkit steps list` shows it; `steps()` feeds the registry and needs indices.
     pub fn described_steps(&self) -> Vec<crate::steps::help::StepRow> {
         self.libs
             .iter()
@@ -313,6 +312,7 @@ impl Plugins {
                         template,
                         pattern,
                         step.into(),
+                        step.declared_sets_vars(),
                         step.description.clone(),
                     )
                 })

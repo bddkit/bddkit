@@ -262,13 +262,25 @@ impl StepSpec {
             .flatten()
     }
 
+    fn declares_effects(&self) -> bool {
+        self.reads.is_some() || self.writes.is_some() || self.sets_vars.is_some()
+    }
+
+    /// `sets_vars` as declared, for a listing: `None` when the step declares
+    /// no effect at all (as `effects`), `[]` when it declares only `reads` or
+    /// `writes`.
+    pub fn declared_sets_vars(&self) -> Option<Vec<String>> {
+        self.declares_effects()
+            .then(|| self.sets_vars.clone().unwrap_or_default())
+    }
+
     /// The effects of one use of this step, from its RAW arguments: `doctor`
     /// knows no variable's value (invariant 1). `None` when the step is
     /// unknown: it declares no effect at all, or a placeholder's value holds a
     /// `<<slot>>` or an Outline `<column>`, or is absent. A step that declares
     /// only `reads` or `writes` is known, and sets nothing.
     pub fn effects(&self, args: &[String]) -> Option<Effects> {
-        if self.reads.is_none() && self.writes.is_none() && self.sets_vars.is_none() {
+        if !self.declares_effects() {
             return None;
         }
         let fill = |list: &Option<Vec<String>>| -> Option<Vec<String>> {

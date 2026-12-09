@@ -52,6 +52,11 @@ pub struct StepRow {
     pub kind: &'static str,
     /// An assertion that passes when something is absent or does not match.
     pub negative: bool,
+    /// The variables a plugin step declares it leaves behind, as written
+    /// (`{name}` stays unfilled). `null` when the step declares no effects at
+    /// all, and for every builtin (their writers are host code); `[]` when it
+    /// declares `reads` or `writes` but no `sets_vars`.
+    pub sets_vars: Option<Vec<String>>,
     pub description: Option<String>,
 }
 
@@ -61,6 +66,7 @@ impl StepRow {
         template: String,
         pattern: String,
         kind: StepKind,
+        sets_vars: Option<Vec<String>>,
         description: Option<String>,
     ) -> Self {
         let (kind, negative) = match kind {
@@ -73,6 +79,7 @@ impl StepRow {
             pattern,
             kind,
             negative,
+            sets_vars,
             description,
         }
     }
@@ -91,6 +98,7 @@ pub fn builtin_rows(overlay: &BTreeMap<String, String>) -> Vec<StepRow> {
                 // The regex that actually runs, as the field's doc says.
                 compiled.regex.as_str().to_string(),
                 def.kind,
+                None,
                 Some(describe(&format!("{:?}", def.id), def.description, overlay).to_string()),
             )
         })
@@ -131,6 +139,7 @@ pub fn plugin_rows(
             pattern,
             kind: "action",
             negative: false,
+            sets_vars: None,
         });
     }
     rows
