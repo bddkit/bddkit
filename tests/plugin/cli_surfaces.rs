@@ -81,6 +81,42 @@ fn steps_list_shows_a_plugins_negative_step() {
 }
 
 #[test]
+fn steps_list_json_carries_sets_vars_in_three_states() {
+    let dir = project("sets-vars", "Feature: f\n", ECHO_GROUP);
+    let list = |args: &[&str]| -> Vec<serde_json::Value> {
+        let out = Command::new(env!("CARGO_BIN_EXE_bddkit"))
+            .args(["steps", "list"])
+            .args(args)
+            .args(["--json", "--config", "cfg.yaml"])
+            .current_dir(&dir)
+            .output()
+            .expect("run bddkit");
+        assert_eq!(out.status.code(), Some(0));
+        serde_json::from_slice(&out.stdout).expect("JSON")
+    };
+    let rows = list(&["echo"]);
+    let sets = |template: &str| {
+        rows.iter()
+            .find(|row| row["template"] == template)
+            .unwrap_or_else(|| panic!("no row {template}"))["sets_vars"]
+            .clone()
+    };
+    assert_eq!(
+        sets("I spread the echo over \"<prefix>\""),
+        serde_json::json!(["echo_spread", "{prefix}_*"])
+    );
+    assert_eq!(sets("I send the echo"), serde_json::json!([]));
+    assert_eq!(
+        sets("the echo exchange should be kept"),
+        serde_json::json!([])
+    );
+    assert_eq!(sets("I echo the number <n>"), serde_json::Value::Null);
+    let builtin = list(&["vars"]);
+    assert!(!builtin.is_empty());
+    assert!(builtin.iter().all(|row| row["sets_vars"].is_null()));
+}
+
+#[test]
 fn resource_fields_describes_a_plugins_group_only_with_a_config() {
     let dir = project("resource-fields", "Feature: f\n", ECHO_GROUP);
 
