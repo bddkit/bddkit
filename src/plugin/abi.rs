@@ -431,7 +431,7 @@ pub struct Diagnostic {
     /// newer plugin must degrade to "print it as text", never fail the parse.
     pub kind: String,
     /// Text, or for `http` and `sql` an object of the shape in
-    /// `docs/events-design.md` 9.3.
+    /// `docs/design/events-design.md` 9.3.
     #[serde(default)]
     pub content: Option<serde_json::Value>,
     #[serde(default)]

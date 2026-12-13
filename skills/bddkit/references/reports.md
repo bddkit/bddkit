@@ -19,4 +19,4 @@ exit ${status:-0}
 - Parts sit between `<!-- bddkit:begin <kind> id="…" -->` and `<!-- bddkit:end <kind> id="…" -->` at column 0. `grep -n '^<!-- bddkit:'` finds them and nothing else.
 - `index`: each scenario's `id` (`<file>:<line>`, `#<row>` for an outline row), `status` and `lines`. Cut one out with `sed -n '<from>,<to>p'`.
 - A scenario holds numbered steps (`[passed]`, `[failed]`, `[skipped]`, `[disabled]`), a `failure` part with `kind`, and `evidence` parts (HTTP, SQL) under `--evidence`.
-- Full format: `docs/report-markdown.md` in the bddkit repository.
+- Full format: `docs/reports/markdown-format.md` in the bddkit repository.

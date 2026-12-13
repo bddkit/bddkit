@@ -1,7 +1,7 @@
 # The plugin index `bddkit plugin list` and `bddkit plugin install <name>`
 # read. A plugin gets here by a pull request adding one entry; `name` must be
 # the plugin manifest's own name, and `repo` must publish releases following
-# the convention in docs/plugin-authoring.md, section 7. An optional `abi` map
+# the convention in docs/plugin-authoring/publishing.md. An optional `abi` map
 # ("2": 0.2.0) names the newest release per plugin ABI. `groups` lists the
 # `resources.<group>` keys the plugin serves, so `bddkit plugin install` with no
 # name can find the plugins a config needs; no group may be listed twice.

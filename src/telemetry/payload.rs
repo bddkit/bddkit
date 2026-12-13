@@ -1,4 +1,4 @@
-//! The payload of `telemetry.md`, section 3: a closed struct of numbers,
+//! The payload of `docs/telemetry/payload.md`: a closed struct of numbers,
 //! booleans and enum values from bddkit's own vocabulary. No field can hold
 //! text from a suite, so no masking is involved and none can fail. The only
 //! strings are the version and platform constants the binary was built with,

@@ -59,7 +59,7 @@ Feature: Secrets stay out of what bddkit prints and writes
   Scenario: a literal in a step's own text reaches the stream, a known limit
     # `step_started` is emitted before the step that would register the value.
     # If this ever fails, the limit was lifted: delete the scenario and the
-    # matching line of README "Privacy" and spec 7.11.
+    # matching line of docs/privacy.md and spec 7.11.
     When I run the masking fixture "bddkit" with options ""
     And I run the command "grep step_started selftest/out/events.ndjson"
     Then the command output contains "pin-secret-value-1"

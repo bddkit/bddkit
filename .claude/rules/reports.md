@@ -2,7 +2,7 @@
 paths:
   - "src/report/**"
   - "tests/report.rs"
-  - "docs/report-markdown.md"
+  - "docs/reports/markdown-format.md"
 ---
 
 # Reports

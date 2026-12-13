@@ -4,7 +4,7 @@
 
 **Baseline.** `bddkit/bddkit` `main` at `f303902` (0.2.2 plus unreleased work), `bddkit-browser` at `07c7beb`, `bddkit-exec` at `b641e71`, `bddkit-s3` at `0db5f06` (all 0.1.0), read on 2026-10-06. References are by function or type name, not line number. Section 14 lists every claim this specification leans on — re-check them against the files before trusting the prose.
 
-**Since 0.5.0.** The HTTP API with SRP and Hawk, and the databases, are no longer in the binary: they are the `bddkit-api` and `bddkit-db` plugins. What this specification says of the API module, `HttpState`, the built-in SRP and Hawk steps and the database module now holds for those plugins. They report each exchange and each statement as a structured `http` or `sql` diagnostic (ABI 4, `docs/plugin-authoring.md`), and the host masks and renders it in `diagnostic.rs`. The plugin ABI has moved on since section 10 as well. Sections 4 and 14 are facts about the baseline above and are not kept up to date with the code.
+**Since 0.5.0.** The HTTP API with SRP and Hawk, and the databases, are no longer in the binary: they are the `bddkit-api` and `bddkit-db` plugins. What this specification says of the API module, `HttpState`, the built-in SRP and Hawk steps and the database module now holds for those plugins. They report each exchange and each statement as a structured `http` or `sql` diagnostic (ABI 4, `docs/plugin-authoring/abi/dispatch.md`), and the host masks and renders it in `diagnostic.rs`. The plugin ABI has moved on since section 10 as well. Sections 4 and 14 are facts about the baseline above and are not kept up to date with the code.
 
 **Scope.** Only what changes in the `bddkit` binary. The hub, the sender that ships a run to it, the upload protocol and the UI are separate projects and appear here only as the reason a rule exists.
 
@@ -192,7 +192,7 @@ SIGKILL cannot be caught; nothing changes there.
 
 All three signals take the path `handle_interrupt` takes today: stop starting new work, run `Plugins::shutdown`, exit. The stderr line names the signal. **Detail:** a second signal still exits immediately, with the code of the first.
 
-This changes documented behaviour: the exit-code list and "Interrupting a run" in `README.md`, and invariant 6 in `CLAUDE.md`, which is headed "exit codes 0/1/2/130".
+This changes documented behaviour: the exit-code list and "Interrupting a run" in `docs/running.md`, and invariant 6 in `CLAUDE.md`, which is headed "exit codes 0/1/2/130".
 
 ### 6.3 The stream on an interrupt
 
@@ -555,7 +555,7 @@ Each is a fact this specification depends on. If one is wrong, the section named
 10. `tokio` is locked at 1.53 with `sync`, and an unbounded `mpsc` sender can be used from sync code. → `Cargo.toml`, `Cargo.lock`. (5.5)
 11. SIGINT and SIGTERM both exit 130 today, SIGHUP is not handled, a second signal exits at once. → `main::wait_for_interrupt`, `handle_interrupt`. (6)
 12. On an interrupt the process can exit while a file is still running. → `main::handle_interrupt`, invariant 6. (6.3)
-13. `README.md` and `CLAUDE.md` state the code 130; one test pins the SIGINT path. → `README.md` "Interrupting a run", `CLAUDE.md` invariant 6, `tests/plugin/signals.rs`. (6.2)
+13. `docs/running.md` and `CLAUDE.md` state the code 130; one test pins the SIGINT path. → `docs/running.md` "Interrupting a run", `CLAUDE.md` invariant 6, `tests/plugin/signals.rs`. (6.2)
 14. `expression::TYPES` is the only table of parameter types and one parser serves builtins and macro templates. → `steps/expression.rs`. (7.2)
 15. The Hawk key, the AES key and the SRP password are plain `{name}` parameters today. → `BUILTIN_STEPS` in `steps/mod.rs`. (7.2)
 16. Every variable write goes through `VarStack::set` or `set_global`. → grep `vars.set` across `src/`. (7.3)
