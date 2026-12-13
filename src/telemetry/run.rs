@@ -5,11 +5,13 @@
 
 use super::counters::Counters;
 use super::payload::{
-    Command, Failures, Features, Payload, PrivacyFlags, Resources, RunFields, ScenarioMs, Stage,
+    Command, Failures, Features, Payload, PluginVersion, PrivacyFlags, Resources, RunFields,
+    ScenarioMs, Stage,
 };
 use super::{Decision, Ending};
 use crate::dirs::Layer;
 use crate::report::FileResult;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,6 +32,7 @@ pub struct RunProbe {
     pub features: Features,
     pub privacy: Option<PrivacyFlags>,
     pub resources: Resources,
+    pub plugin_versions: BTreeMap<String, PluginVersion>,
     pub counters: Option<Arc<Counters>>,
     files: u64,
     failed: u64,
@@ -72,6 +75,7 @@ impl RunProbe {
         });
         payload.privacy.clone_from(&self.privacy);
         payload.resources = Some(self.resources.clone());
+        payload.plugin_versions = Some(self.plugin_versions.clone());
         payload
     }
 

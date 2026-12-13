@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 pub const QUESTION_TEXT: &str =
     "bddkit can send anonymous usage counts to its maintainers after each run:
 the bddkit version and OS, how long the run took, how many files, scenarios
-and failures it had, and which official plugins the suite uses (the API
-and database ones among them).
+and failures it had, and which official plugins the suite uses, with their
+versions (the API and database ones among them).
 Never sent: names, step text, URLs, addresses, values, your config.
 Your IP address reaches our server with the request and is dropped there;
 it is never stored and never passed on.

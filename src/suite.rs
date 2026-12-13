@@ -308,6 +308,9 @@ pub(super) fn load_plugins(
     let plugins = super::load_plugins_collecting(config_path, cfg, &env, false)?;
     probe.stage = Some(telemetry::payload::Stage::Resources);
     if let Some(plugins) = &plugins {
+        // Before `ensure_valid`: a library that loaded is reported even when
+        // an instance of it was refused.
+        probe.plugin_versions = plugins.official_versions();
         plugins.ensure_valid()?;
         (probe.resources.plugins, probe.resources.plugins_other) = plugins.instance_counts();
     }
