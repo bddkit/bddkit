@@ -61,7 +61,7 @@ const LONG_VERSION: &str = concat!(
     name = "bddkit",
     version,
     long_version = LONG_VERSION,
-    about = "Run Gherkin scenarios against an HTTP API"
+    about = "Gherkin acceptance testing for browsers, apps, APIs and the systems behind them"
 )]
 struct Cli {
     #[command(subcommand)]
