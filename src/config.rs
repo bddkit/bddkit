@@ -417,7 +417,7 @@ pub fn load(path: &Path, env: &EnvArgs) -> Result<Config> {
             if old_shape {
                 message.push_str(
                     ". If this suite predates the format change, suites were replaced by \
-                 paths + resources — see docs/writing-tests.md",
+                 paths + resources — see docs/configuration/config-file.md",
                 );
             }
             error.context(message)
