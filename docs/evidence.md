@@ -1,0 +1,33 @@
+# Evidence
+
+`bddkit run --events <path> --evidence` adds to the stream what the steps did, also for the steps that passed (the console still shows it only for a failure). `--evidence` without an events path, from the flag or `$BDDKIT_EVENTS`, is a refused run (exit `2`), and `run_started.evidence` records it. Evidence is off by default because it puts the bodies and query parameters of passing steps on disk, and masking cannot recognise what nobody marked. The rules of the Privacy section apply to it unchanged.
+
+## What the stream gains
+
+- `vars` on `step_started`: the `<<…>>` slots the step resolved, as `[expression, value]` pairs in order of appearance (captures, then the docstring, then table cells row by row). The step's `text` is still the raw feature text. A value is `***` in a `secret` parameter or under a sensitive variable name, and `<<null>>` is the JSON `null`. The slots of an `I include … with:` table are not listed.
+- An `evidence` event for each HTTP exchange (an explicit send and every polling replay), each SQL statement and each diagnostic a plugin's reply carries, whatever its status. Its fields are `file`, `scenario`, `step` (the innermost step in flight, so a step inside a macro owns its own), `group`, `resource` (absent for the `debug` group, which has no instance), `kind`, an optional `title`, and either `content` or a file reference (`path`, `size`, `media_type`). For `http` the `content` is an object (`method`, `url`, `status`, `duration_us`, and `request` and `response`, each with `headers` as `[name, value]` pairs and `body`); for `sql` it is `sql`, `binds` and `duration_us`. Text of up to 16 KiB stays in the event. Longer text is written under the artifact root, after the privacy filter, and referenced (per body inside an `http` object) with a `path` relative to the root; the event is written only after the file is complete. A file a plugin names outside the root is copied in first. A file a plugin names is referenced as it is and never filtered.
+- An `attempt` event (`n` from 1, `message`) for every `not_yet` of an eventual assertion; the message quotes the values that did not match. The `evidence` events of a polled step carry `attempt`, the number of the dispatch that wrote them (from 1, the same as `n`; the dispatch that passed or failed fatally takes the next number). No other `evidence` event has the field.
+
+## What evidence records
+
+`--evidence=<sources>` takes a comma-separated list of sources after an `=`, so a bare `--evidence` followed by a feature path still means the flag and the path. The sources combine:
+
+- `marked` records the steps a scenario's author marked, whether the scenario passed or failed.
+- `failures` records every step of a scenario that failed and nothing of one that passed.
+- `all` records every step. A bare `--evidence` means `all`.
+
+So `--evidence=marked,failures` keeps the marked steps of every scenario and everything of the failed ones. `$BDDKIT_EVIDENCE` gives the same list when the flag is absent (an empty value is unset). The config key `evidence: [marked, failures]` is the suite's default, used only when the run has a stream: a local run without `--events` ignores it, while the flag or the variable without a stream is refused (exit `2`). An unknown source is refused in all three forms (exit `2`), and the error names the valid ones. The `evidence` row of `bddkit doctor` shows the sources the variable or the config gives (with `doctor --events` or `$BDDKIT_EVENTS` standing for the run's stream). The row fails where `run` would refuse: a malformed `$BDDKIT_EVIDENCE`, one without a stream, or a malformed `$BDDKIT_EVIDENCE_BUFFER` while a source is active.
+
+`run_started` keeps `evidence` (true when any source is active) and adds `evidence_sources`. Every `scenario_finished` carries `evidence`: `full`, `partial` or `none` of its steps recorded. This is how a report tells a step with no exchange from a step whose exchange was not recorded. It counts the steps the sources covered, so a scenario reading `none` can still carry what a `Show …` or a `Print table:` step printed, which is written whatever the sources name.
+
+## Marking steps
+
+A scenario marks steps in two ways. `I am collecting evidence` … `I am not collecting evidence` marks the steps between the two, at any depth: a macro or an included scenario called from a marked step is marked too. Written inside a macro body or an included scenario, the two steps switch the mark for the rest of the calling scenario, as the debug-mode steps do. The mark ends with the scenario whatever happened. An `@evidence` tag marks every step of a scenario, its Backgrounds included, and on a rule or a feature it marks every scenario under it; a step cannot switch a tag's mark off. A mark never records anything by itself: the person running bddkit opts in to `marked`. The steps change nothing else about the scenario.
+
+## Deferred evidence
+
+Under `failures`, a step that is not recorded live is deferred. Its events are held until the scenario ends. If the scenario failed, they are written just before `scenario_finished`, each with `"deferred": true` and the `step` that produced it, in the order they happened; if it passed, they are dropped. A deferred step's resolved values come as a `vars` event of their own (`file`, `scenario`, `step`, `vars`, `deferred`), since `step_started` was written before the outcome was known.
+
+Text over 16 KiB of a deferred step stays in memory and reaches the artifact root only if the scenario fails, so a passing scenario leaves nothing of it on disk. The limit is 64 MiB of such text per file in flight; `$BDDKIT_EVIDENCE_BUFFER`, in bytes, changes it and is read only when a source is active. Past that limit, long text is written at once, as under `all`, and stays on disk when the scenario passes, since bddkit deletes nothing. The cap bounds long text only: the held events themselves (each at most 16 KiB of text) are not counted, so a scenario with thousands of polling replays can hold more than the cap in memory. A held event's `t` is the time it was written, at the end of the scenario; its timing is in `duration_us`.
+
+A plugin is told evidence is wanted (the dispatch's `evidence` key) whenever a step's evidence might be kept, live or deferred. A file it writes for a scenario that then passes stays on disk unreferenced, and so does the copy the host makes at once of a diagnostic file named outside the artifact root. Every value is masked before it is held, and again with the secrets known when it is written. An interrupted run writes nothing of the scenarios still running: they were stopped, not failed.

@@ -20,7 +20,7 @@ Every part is wrapped in two marker lines, each a whole line starting at column 
 <!-- bddkit:end <kind> id="<id>" -->
 ```
 
-A marker matches `^<!-- bddkit:(begin|end) [a-z]+( [a-z_]+="[^"\\]*(\\.[^"\\]*)*")* -->$`. Nothing else in the file starts with `<!-- bddkit:` at column 0: a line of content that would — in a fenced block, a failure text, a body — is written with one leading space, the only change bddkit makes to content. So `grep '^<!-- bddkit:'` finds markers and only markers.
+A marker matches `^<!-- bddkit:(begin|end) [a-z]+( [a-z_]+="[^"\\]*(\\.[^"\\]*)*")* -->$`. Nothing else in the file starts with `<!-- bddkit:` at column 0. A line of content that would (in a fenced block, a failure text, a body) is written with one leading space; this is the only change bddkit makes to content. So `grep '^<!-- bddkit:'` finds markers and only markers.
 
 Values are escaped as the contents of a JSON string (`\"`, `\\`, `\n`, `\t`, `\u00XX`), and two hyphens in a row are written `--`, since an HTML comment cannot hold them. Parts nest, and an end marker repeats the kind and the `id` of its begin marker, so a tool can cut a part out by fixed strings without counting nesting. A begin marker's attributes come in the fixed order below, so a `grep` on `status="failed"` does not depend on order; an attribute with no value is left out.
 
@@ -44,10 +44,10 @@ An `evidence` part names its step by `step`: the step's position among its sibli
 
 ## What each part holds
 
-- **`howto`**: instructions for reading the file, with commands that use this file's own name, a real id and a real line range. A tool does not need to parse it.
-- **`run`**: the config, the `APP_ENV` the run resolved (when the stream names it), the selection, the masking state and the evidence sources (`off` when none), and a warning for each banner of the HTML report (masking off, no evidence, incomplete stream, artifacts under the temporary directory), plus a note naming the sources and `--evidence` when they are not `all`.
-- **`index`**: a table of `id`, `status`, `lines` (`from-to`, 1-based and inclusive, the begin marker line through the end marker line of that scenario in this file) and `name`, failed scenarios first and the rest in file order. Under `--detail failed` a second table counts the scenarios and the passed ones per file.
-- **`file`**, holding its **`scenario`** parts: a heading, a location line (ending in `· evidence: full|partial|none` when the run recorded evidence and the stream says how much of the scenario it covers), the rule, description and comment, the numbered steps (one per line, with a status word `[passed]`, `[failed]`, `[skipped]` or `[disabled]`, the duration and the `vars` it resolved), the `failure` part with the text in a fenced block, and one `evidence` part per item.
+- `howto`: instructions for reading the file, with commands that use this file's own name, a real id and a real line range. A tool does not need to parse it.
+- `run`: the config, the `APP_ENV` the run resolved (when the stream names it), the selection, the masking state and the evidence sources (`off` when none), and a warning for each banner of the HTML report (masking off, no evidence, incomplete stream, artifacts under the temporary directory), plus a note naming the sources and `--evidence` when they are not `all`.
+- `index`: a table of `id`, `status`, `lines` (`from-to`, 1-based and inclusive, the begin marker line through the end marker line of that scenario in this file) and `name`, failed scenarios first and the rest in file order. Under `--detail failed` a second table counts the scenarios and the passed ones per file.
+- `file`, holding its `scenario` parts: a heading, a location line (ending in `· evidence: full|partial|none` when the run recorded evidence and the stream says how much of the scenario it covers), the rule, description and comment, the numbered steps (one per line, with a status word `[passed]`, `[failed]`, `[skipped]` or `[disabled]`, the duration and the `vars` it resolved), the `failure` part with the text in a fenced block, and one `evidence` part per item.
 
 A file with nothing to show under the current detail has no `file` part; it still has its row in the per-file table.
 

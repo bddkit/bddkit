@@ -2,7 +2,7 @@
 
 Agent orientation: the fast path into this codebase for an AI agent. This file holds only what applies to every change; subsystem rules load on demand (see "Where the rest lives").
 
-`bddkit`: Gherkin-based acceptance-testing tool in Rust. Testers write `.feature` files (readable by non-devs); the tool validates every step up front, then runs each scenario against the systems under test. The host ships HTTP API steps; plugins add other kinds of system (databases, browser, mobile, shell, object storage, …) as new step groups. `README.md` is the user-facing description of the same tool — read it for the vocabulary and config shape as a tester sees them.
+`bddkit`: Gherkin-based acceptance-testing tool in Rust. Testers write `.feature` files (readable by non-devs); the tool validates every step up front, then runs each scenario against the systems under test. The host ships HTTP API steps; plugins add other kinds of system (databases, browser, mobile, shell, object storage, …) as new step groups. `docs/` is the user-facing description of the same tool, one file per feature (`docs/README.md` is the index, `README.md` the short front page) — read it for the vocabulary and config shape as a tester sees them.
 
 ## Language convention (do not get this wrong)
 
@@ -14,6 +14,8 @@ Agent orientation: the fast path into this codebase for an AI agent. This file h
 ## Markdown convention
 
 **Never soft-wrap prose in `.md` files.** One paragraph — or one list item — is one physical line, however long. The renderer (browser, IDE preview, GitHub) wraps it to the reader's width; a hard line break at column 80 only fights that and makes every later edit produce a reflow diff instead of a content diff. Applies to this file, `README.md`, and anything else Markdown. Hard breaks stay meaningful where they are semantic: separate lines for list items, table rows, and code blocks.
+
+**User documentation in `docs/` is one file per feature.** A topic becomes a folder of files when it is longer than 150 lines wrapped at 100 characters (source lines are paragraphs, so they do not measure length) and has more than two subtopics. The rule applies recursively, except in `docs/plugin-authoring/abi/`, where each export is one file whatever its size. `docs/design/` holds specifications and design notes, which the rule does not cover. Every new or moved document goes through the `humanizer` skill: dry technical register, no em dashes in prose.
 
 ## Architectural invariants — breaking any of these breaks the design
 
@@ -37,7 +39,7 @@ Agent orientation: the fast path into this codebase for an AI agent. This file h
 
 ## Privacy (secrets are masked, never rewritten)
 
-The spec is `docs/events-design.md` section 7; the tester's view is the README's Privacy section. Rules for editing the mechanism load from `.claude/rules/privacy.md`. The ones that bite from anywhere: masking is render-only (`VarStack` values, plugin arguments and plugin replies keep real values); every output that names a step goes through `Registry::display_text`; error text that quotes input is a leak.
+The spec is `docs/design/events-design.md` section 7; the tester's view is `docs/privacy.md`. Rules for editing the mechanism load from `.claude/rules/privacy.md`. The ones that bite from anywhere: masking is render-only (`VarStack` values, plugin arguments and plugin replies keep real values); every output that names a step goes through `Registry::display_text`; error text that quotes input is a leak.
 
 ## Resources and selection
 
@@ -45,7 +47,7 @@ Every resource group is a global set of named instances served by a plugin: `res
 
 Test selection lives on the CLI: a positional path argument overrides `cfg.paths` (it may end in `:LINE` or a report id `:LINE#ROW`: `LoadedFeature::select_lines` keeps the chosen rows, and `LoadedFeature::selects_row` is the one check, tag AND line, that every selection site goes through: `has_selected_scenario`, `validate` and the runner; only typed arguments carry a line, never `cfg.paths`), and a repeatable `--tag` filters scenarios (feature-level tags are merged onto every scenario at load; an empty selection exits 2).
 
-A `resources.<group>` key no loaded plugin serves exits 2 naming the group and `bddkit plugin install`. Plugins are `cdylib`s: see `src/plugin/CLAUDE.md` and `docs/plugin-authoring.md`.
+A `resources.<group>` key no loaded plugin serves exits 2 naming the group and `bddkit plugin install`. Plugins are `cdylib`s: see `src/plugin/CLAUDE.md` and `docs/plugin-authoring/`.
 
 ## Where the rest lives
 
@@ -53,13 +55,13 @@ Subsystem rules load when you touch the code. Read the file first if you are abo
 
 | Touching | Read |
 | --- | --- |
-| `src/plugin/`, `src/steps/plugin.rs`, plugin ABI, fixtures | `src/plugin/CLAUDE.md`, `docs/plugin-authoring.md` |
+| `src/plugin/`, `src/steps/plugin.rs`, plugin ABI, fixtures | `src/plugin/CLAUDE.md`, `docs/plugin-authoring/` |
 | `src/steps/` registry, expressions, adding a built-in step | `src/steps/CLAUDE.md` |
 | `src/runner.rs`, `src/world.rs`, polling, eventual assertions | `.claude/rules/runner.md` |
-| `src/events.rs`, `src/artifacts.rs`, evidence | `.claude/rules/events.md`, `docs/events-design.md` |
+| `src/events.rs`, `src/artifacts.rs`, evidence | `.claude/rules/events.md`, `docs/design/events-design.md` |
 | `src/privacy.rs` and anything that renders or logs text | `.claude/rules/privacy.md` |
-| `src/report/` | `.claude/rules/reports.md`, `docs/report-markdown.md` |
-| `src/telemetry*` | `.claude/rules/telemetry.md`, `docs/telemetry.md` |
+| `src/report/` | `.claude/rules/reports.md`, `docs/reports/markdown-format.md` |
+| `src/telemetry*` | `.claude/rules/telemetry.md`, `docs/telemetry/` |
 | `src/doctor.rs`, `src/resource.rs`, `src/config.rs`, `src/dirs.rs`, `src/main.rs` | `.claude/rules/doctor-config.md` |
 | `src/init.rs` / `src/upgrade.rs` | `.claude/rules/init.md` / `.claude/rules/upgrade.md` |
 | `src/macros.rs`, `src/include.rs`, `src/annotate.rs`, `src/validate.rs` | `.claude/rules/macros-includes.md` |

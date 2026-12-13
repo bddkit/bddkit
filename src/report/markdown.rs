@@ -1,6 +1,6 @@
 //! The model written as Markdown that `grep`, `sed` and `awk` can cut apart.
 //!
-//! Every part sits between two marker lines (`docs/report-markdown.md`), and
+//! Every part sits between two marker lines (`docs/reports/markdown-format.md`), and
 //! the index points at each scenario by its line range in this very file. The
 //! index precedes what it points at, so the body is rendered first and the
 //! header twice: once to learn how many lines it takes, once with the ranges

@@ -3,7 +3,7 @@ paths:
   - "src/events.rs"
   - "src/events/*.rs"
   - "src/artifacts.rs"
-  - "docs/events-design.md"
+  - "docs/design/events-design.md"
 ---
 
 # Event stream and evidence

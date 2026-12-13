@@ -1,6 +1,6 @@
 //! The `http` and `sql` diagnostics as data, and the one renderer that turns
 //! them into the console dump and into the `evidence` event
-//! (`docs/events-design.md` 9.3).
+//! (`docs/design/events-design.md` 9.3).
 //!
 //! A structure carries everything masking needs, so the renderer never asks
 //! the plugin anything: sensitive header names, the form of the request body,

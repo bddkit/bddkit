@@ -1,0 +1,11 @@
+# `bddkit_failure_context`
+
+`bddkit_failure_context(handle)`, replying `{"diagnostics": […]}` in the shapes of the dispatch reply (`secrets` and `scan` are read too; structured `http` and `sql` diagnostics included). Optional. It is how a plugin adds to the console dump of any failing step of the scenario, including a step that is not its own: an API plugin answers the last exchange, so a failing core assertion still shows what was sent.
+
+When a step fails, the host calls it once for every handle the current scenario has dispatched to, in the order the scenario first used them (a handle an earlier scenario of the file created counts again in a later scenario that uses it, and one it did not use does not), and appends each reply's dump after the failing reply's own diagnostics. No call is made once an interrupt has begun its cleanup. The call comes before the next scenario's `bddkit_reset_scenario`, so the state it reads is the failing scenario's. The failing step is the innermost one: a macro or an include around it makes no second call.
+
+The failing step's own handle is included unless its reply already showed something in the dump, a diagnostic that is not `in_dump: false` and not `sql`; so a replay that sent a request shows it once, and an assertion that sent nothing still shows the context. A reply's values are registered as a dispatch reply's are, and the dump is masked like any other. The reply is dump text, and so part of the failure message the reports quote: it is never an `evidence` event.
+
+A panic the plugin catches itself (an export that unwinds into the host aborts the process, so guard it and answer an envelope), a NULL, a reply that does not parse, one that says `"ok": false` or carries an `error`, or a diagnostic whose shape does not fit adds one line, `failure context of plugin "<name>" unavailable: …`, and never changes the failure's class or the step's own message. The line quotes nothing of a malformed reply or a misfit diagnostic; the plugin's own `error` text is shown, masked. An empty `diagnostics` adds nothing. The host sets no timeout on the call: one that blocks holds the failing file's report until it returns, as a blocking dispatch does.
+
+Per feature file, like `bddkit_reset_scenario`: a `shared` plugin that exports it is refused at load when the run has `concurrency` above 1.

@@ -398,7 +398,8 @@ fn literal(value: &str) -> String {
 /// a comment saying what it is.
 fn config_text(answers: &Answers) -> Result<String> {
     use serde_json::{Map, Value, json};
-    let mut out = String::from("# Written by `bddkit init`. The full reference: README.md.\n");
+    let mut out =
+        String::from("# Written by `bddkit init`. The full reference: https://bddkit.dev.\n");
     let mut block = |comment: &str, key: &str, value: Value| -> Result<()> {
         out.push('\n');
         for line in comment.lines() {

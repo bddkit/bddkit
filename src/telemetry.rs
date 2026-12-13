@@ -1,4 +1,4 @@
-//! Anonymous usage counts (`telemetry.md`): whether to collect, the question
+//! Anonymous usage counts (`docs/telemetry/payload.md`): whether to collect, the question
 //! that asks, and where the answer lives. Nothing here sends anything yet.
 //!
 //! Off until a person says yes. One boolean, decided by the first source that

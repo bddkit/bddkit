@@ -1,5 +1,5 @@
 //! Fixture plugin for the host test suite, and the worked example for
-//! docs/plugin-authoring.md. It claims the group "echo".
+//! docs/plugin-authoring/. It claims the group "echo".
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
