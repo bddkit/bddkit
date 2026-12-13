@@ -2,10 +2,11 @@
 //! what, and the payload of a `doctor` command. The row is `ok` either way and
 //! never fails the report.
 
-use super::payload::{Command, DoctorInfo, Payload, PrivacyFlags, Resources};
+use super::payload::{Command, DoctorInfo, Payload, PluginVersion, PrivacyFlags, Resources};
 use super::{Decision, Ending};
 use crate::dirs::Layer;
 use crate::doctor::{Report, Status};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// What `doctor::check` learned that the payload needs, kept off the report's
@@ -16,6 +17,7 @@ pub struct Note {
     pub layers: Vec<Layer>,
     pub privacy: Option<PrivacyFlags>,
     pub resources: Option<Resources>,
+    pub plugin_versions: Option<BTreeMap<String, PluginVersion>>,
 }
 
 /// `on (decided by the user layer); <endpoint>/v1/run`, `off (decided by
@@ -54,6 +56,7 @@ pub fn payload(report: &Report, note: &Note, elapsed: Duration) -> Payload {
     let mut payload = Payload::new(Command::Doctor, report.exit_code(), elapsed);
     payload.privacy.clone_from(&note.privacy);
     payload.resources.clone_from(&note.resources);
+    payload.plugin_versions.clone_from(&note.plugin_versions);
     payload.doctor = Some(DoctorInfo {
         live: report.live,
         failed: report.failed() as u64,

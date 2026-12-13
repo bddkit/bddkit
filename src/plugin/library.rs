@@ -32,6 +32,8 @@ type SelectInstanceFn = unsafe extern "C" fn(u64, *const c_char) -> *mut c_char;
 pub struct Library {
     pub name: String,
     pub manifest: Manifest,
+    /// The ABI generation the library reported, read before anything else.
+    pub abi: u32,
     pub steps: Vec<StepSpec>,
     validate_config: JsonFn,
     init_instance: JsonFn,
@@ -194,6 +196,7 @@ impl Library {
         Ok(Self {
             name: name.to_string(),
             manifest,
+            abi: reported,
             steps,
             validate_config,
             init_instance,

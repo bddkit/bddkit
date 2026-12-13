@@ -11,7 +11,7 @@ use super::Ci;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-pub const SCHEMA: u8 = 2;
+pub const SCHEMA: u8 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +58,9 @@ pub struct Payload {
     pub privacy: Option<PrivacyFlags>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resources: Option<Resources>,
+    /// Official plugins that loaded (`run`, `doctor`), by name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin_versions: Option<BTreeMap<String, PluginVersion>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doctor: Option<DoctorInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -86,6 +89,7 @@ impl Payload {
             run: None,
             privacy: None,
             resources: None,
+            plugin_versions: None,
             doctor: None,
             init: None,
             plugin: None,
@@ -238,6 +242,14 @@ pub struct Resources {
     /// Instances per official plugin name.
     pub plugins: BTreeMap<String, u64>,
     pub plugins_other: u64,
+}
+
+/// The version the plugin's own manifest names and the ABI it reported, never
+/// the lock file's copy, which a person can edit.
+#[derive(Debug, Clone, Serialize)]
+pub struct PluginVersion {
+    pub version: String,
+    pub abi: u32,
 }
 
 #[derive(Debug, Serialize)]

@@ -5,8 +5,8 @@ bddkit can send anonymous usage counts. Nothing is collected until a person agre
 - how many runs happen, and how many of them in CI;
 - how large suites are and how long their scenarios take;
 - how often a run fails or never starts;
-- which official plugins suites use and where the steps spend their time;
-- which bddkit versions are still in use, and which plugin versions are installed.
+- which official plugins suites use, with their version and ABI, and where the steps spend their time;
+- which bddkit versions are still in use, and which plugin versions are in use.
 
 The last answer shows whether teams stay on old releases. The project uses it to decide how long an old version or plugin ABI stays supported and to plan further development.
 

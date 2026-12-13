@@ -1,10 +1,11 @@
 //! The steps of `Plugins::load_collecting`: load the libraries, work out the
 //! instances the config and the manifests declare, then ask each plugin to
-//! validate its own.
+//! validate its own, and what telemetry reads off the loaded libraries.
 
 use super::{Plugins, library, library::Library, lock};
 use crate::config::InstanceSpec;
 use crate::options::Options;
+use crate::telemetry::payload::PluginVersion;
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 
@@ -121,6 +122,23 @@ type Verdicts = (
 );
 
 impl Plugins {
+    /// The version and ABI of every official plugin that loaded, by name,
+    /// whether or not the suite declares an instance of it.
+    pub fn official_versions(&self) -> BTreeMap<String, PluginVersion> {
+        self.libs
+            .iter()
+            .zip(&self.official)
+            .filter(|(_, official)| **official)
+            .map(|(lib, _)| {
+                let version = PluginVersion {
+                    version: lib.manifest.version.clone(),
+                    abi: lib.abi,
+                };
+                (lib.name.clone(), version)
+            })
+            .collect()
+    }
+
     /// Eager, cheap, no connections opened: a typo in the config must exit 2
     /// before the first request, which lazy init alone would not give. A
     /// synthesized instance goes through the same check: a body its own

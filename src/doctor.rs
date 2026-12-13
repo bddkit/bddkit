@@ -96,6 +96,7 @@ impl Report {
             layers,
             privacy: None,
             resources: None,
+            plugin_versions: None,
         });
     }
 
@@ -340,6 +341,11 @@ fn note_resources<E>(
     if let Some(plugins) = plugins {
         (resources.plugins, resources.plugins_other) = plugins.instance_counts();
     }
+    note.plugin_versions = Some(
+        plugins
+            .map(crate::plugin::Plugins::official_versions)
+            .unwrap_or_default(),
+    );
     note.resources = Some(resources);
 }
 

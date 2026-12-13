@@ -122,6 +122,7 @@ fn a_run_records_one_payload_with_only_schema_fields() {
             "features",
             "files",
             "os",
+            "plugin_versions",
             "privacy",
             "resources",
             "scenario_ms",
@@ -131,7 +132,8 @@ fn a_run_records_one_payload_with_only_schema_fields() {
             "usage",
         ]
     );
-    assert_eq!(payload["schema"], 2);
+    assert_eq!(payload["schema"], 3);
+    assert_eq!(payload["plugin_versions"], serde_json::json!({}));
     assert_eq!(payload["command"], "run");
     assert_eq!(payload["exit"], 0);
     assert_eq!(payload["files"], 1);
@@ -322,7 +324,10 @@ fn a_refusal_after_the_config_reports_the_stage_it_stopped_in() {
 
 #[test]
 fn a_plugin_instance_the_plugin_refuses_reports_the_resources_stage() {
-    let suite = plugin_suite("plugin-refused", "");
+    let suite = plugin_suite(
+        "plugin-refused",
+        "    source: bddkit/echo-plugin\n    version: 0.1.0\n",
+    );
     std::fs::write(
         suite.dir.join("bddkit.yaml"),
         "paths: [features]\nconcurrency: 1\nresources:\n  echo:\n    main: {}\n",
@@ -335,7 +340,13 @@ fn a_plugin_instance_the_plugin_refuses_reports_the_resources_stage() {
         "{}",
         text(&out)
     );
-    assert_eq!(suite.only_payload()["stage"], "resources");
+    let payload = suite.only_payload();
+    assert_eq!(payload["stage"], "resources");
+    // The library loaded; only the instance was refused.
+    assert_eq!(
+        payload["plugin_versions"],
+        serde_json::json!({"echo": {"version": "0.1.0", "abi": 5}})
+    );
 }
 
 /// `/dev/full` opens for writing and fails every write with ENOSPC.
@@ -712,9 +723,13 @@ fn plugin_suite(name: &str, entry: &str) -> Suite {
 fn an_official_plugin_is_named_and_counted() {
     let suite = plugin_suite(
         "plugin-official",
-        "    source: bddkit/echo-plugin\n    version: 0.1.0\n",
+        "    source: bddkit/echo-plugin\n    version: 0.0.9\n",
     );
-    let out = suite.bddkit(&["run", "--telemetry", "true"], &[]);
+    // The lock's version is not the plugin's, and the ABI is what it reports.
+    let out = suite.bddkit(
+        &["run", "--telemetry", "true"],
+        &[("BDDKIT_ECHO_FIXTURE_ABI", "4")],
+    );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let payload = suite.only_payload();
     assert_eq!(
@@ -722,6 +737,10 @@ fn an_official_plugin_is_named_and_counted() {
         serde_json::json!({"echo": 1})
     );
     assert_eq!(payload["resources"]["plugins_other"], 0);
+    assert_eq!(
+        payload["plugin_versions"],
+        serde_json::json!({"echo": {"version": "0.1.0", "abi": 4}})
+    );
     assert_eq!(payload["usage"]["echo"]["steps"], 1, "{payload}");
     assert_eq!(payload["usage"]["vars"]["steps"], 1, "{payload}");
 }
@@ -746,6 +765,7 @@ fn a_plugin_outside_the_bddkit_owner_is_counted_not_named() {
             "{name}"
         );
         assert_eq!(payload["resources"]["plugins_other"], 1, "{name}");
+        assert_eq!(payload["plugin_versions"], serde_json::json!({}), "{name}");
         // Its step is summed into `other`, under no group name of its own.
         assert_eq!(payload["usage"]["other"]["steps"], 1, "{name}: {payload}");
         let raw = std::fs::read_to_string(suite.log_path()).unwrap();
