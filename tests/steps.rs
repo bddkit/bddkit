@@ -91,6 +91,18 @@ fn json_is_machine_readable_and_carries_the_raw_pattern() {
 }
 
 #[test]
+fn steps_list_shows_the_variable_count_steps() {
+    let (out, code) = steps(&["steps", "list", "vars"]);
+    assert_eq!(code, Some(0), "{out}");
+    for bound in ["", "at least ", "at most "] {
+        let template = format!(
+            "  the JSON node \"<path>\" of variable \"<name>\" should have {bound}<count> elements\n"
+        );
+        assert!(out.contains(&template), "{out}");
+    }
+}
+
+#[test]
 fn steps_list_shows_negative() {
     let (out, code) = steps(&["steps", "list", "vars"]);
     assert_eq!(code, Some(0), "{out}");
