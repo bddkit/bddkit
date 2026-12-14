@@ -4,7 +4,7 @@ use crate::world::World;
 use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use bddkit_crate_json::{matcher, path};
+use bddkit_crate_json::{PathErrorKind, matcher, path};
 use std::fmt::Write as _;
 
 use regex::Regex;
@@ -90,6 +90,18 @@ fn scalar(v: &serde_json::Value) -> String {
     }
 }
 
+/// Whether the path's last segment is `#`, which is a number and not a node:
+/// `extract` stores it, as the `api` plugin's `extract … from JSON` does.
+/// `c#` and `['#']` are keys.
+fn ends_in_count(p: &str) -> bool {
+    p.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .strip_suffix('#')
+        .is_some_and(|before| {
+            let before = before.trim_end();
+            before.is_empty() || before.ends_with('.')
+        })
+}
+
 pub fn extract_json_from_variable(
     w: &mut World,
     p: &str,
@@ -98,7 +110,12 @@ pub fn extract_json_from_variable(
     global: bool,
 ) -> Result<(), StepError> {
     let v = variable_json(w, source).map_err(AttemptError::into_error)?;
-    let value = scalar(path::read(&v, p).map_err(|e| StepError::input(e.to_string()))?);
+    let value = if ends_in_count(p) {
+        path::count(&v, p).map(|n| n.to_string())
+    } else {
+        path::read(&v, p).map(scalar)
+    }
+    .map_err(|e| StepError::input(e.to_string()))?;
     set_variable(w, name, &value, global)
 }
 
@@ -183,6 +200,50 @@ pub fn variable_matches(w: &World, name: &str, pattern: &str, negate: bool) -> A
 
 pub fn variable_empty(w: &World, name: &str) -> AttemptResult {
     settled(check_empty(&subject(name), variable(w, name)?))
+}
+
+#[derive(Clone, Copy)]
+pub enum Count {
+    Exactly,
+    AtLeast,
+    AtMost,
+}
+
+/// `the JSON node "{path}" of variable "{name}" should have [at least|at most]
+/// {count} elements`, counted by the rule of `#`.
+pub fn variable_node_count(
+    w: &World,
+    p: &str,
+    name: &str,
+    expected: &str,
+    how: Count,
+) -> AttemptResult {
+    let want: usize = expected
+        .parse()
+        .map_err(|_| AttemptError::input(format!("invalid count {expected:?}")))?;
+    let document = variable_json(w, name)?;
+    settled(match path::count(&document, p) {
+        Ok(actual) => {
+            let (holds, words) = match how {
+                Count::Exactly => (actual == want, ""),
+                Count::AtLeast => (actual >= want, "at least "),
+                Count::AtMost => (actual <= want, "at most "),
+            };
+            if holds {
+                Ok(())
+            } else {
+                Err(AttemptError::assertion(format!(
+                    "    expected: node {p:?} of variable {name:?} to have {words}{want} elements\n    actual:   {actual}"
+                )))
+            }
+        }
+        // Nothing there, or too many to count, is about the document. Every
+        // other kind, one added later included, is the path being wrong.
+        Err(e) if matches!(e.kind(), PathErrorKind::NotFound | PathErrorKind::Ambiguous) => {
+            Err(AttemptError::assertion(e.to_string()))
+        }
+        Err(e) => Err(AttemptError::input(e.to_string())),
+    })
 }
 
 /// The doc string of a JSON step, parsed. Shared by the body and the variable steps.
@@ -496,5 +557,110 @@ mod tests {
             (w.vars.get("kept"), w.vars.get("dropped")),
             (Some("12"), None)
         );
+    }
+
+    const ACCOUNTS: &str =
+        r#"{"accounts":[{"currency":"eur"},{"currency":"eur"},{"currency":"usd"}]}"#;
+
+    fn failure(result: AttemptResult) -> (crate::failure::FailureKind, String) {
+        let Err(AttemptError::Fatal(error)) = result else {
+            panic!("expected a final failure");
+        };
+        (error.kind, error.message)
+    }
+
+    #[test]
+    fn extract_from_a_variable_picks_the_one_element_a_filter_matches() {
+        let mut w = world_with("out", ACCOUNTS);
+        extract_json_from_variable(&mut w, "accounts[currency=usd].currency", "out", "c", false)
+            .expect("one match");
+        assert_eq!(w.vars.get("c"), Some("usd"));
+
+        let error = extract_json_from_variable(
+            &mut w,
+            "accounts[currency=eur].currency",
+            "out",
+            "c",
+            false,
+        )
+        .expect_err("two matches");
+        assert_eq!(error.kind, crate::failure::FailureKind::Input);
+        assert_eq!(
+            error.message,
+            "2 elements of accounts match currency=eur; narrow the filter or use an index"
+        );
+    }
+
+    #[test]
+    fn extract_from_a_variable_stores_a_count() {
+        let mut w = world_with("out", ACCOUNTS);
+        for (path, want) in [("accounts.#", "3"), ("accounts[currency=eur].#", "2")] {
+            extract_json_from_variable(&mut w, path, "out", "n", false).expect("a count");
+            assert_eq!(w.vars.get("n"), Some(want), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_variable_count_step_holds_on_the_boundary_and_fails_one_off_it() {
+        let w = world_with("out", ACCOUNTS);
+        let eur = "accounts[currency=eur]";
+        for (path, how, want, holds) in [
+            ("accounts", Count::Exactly, "3", true),
+            ("accounts", Count::Exactly, "2", false),
+            ("accounts", Count::Exactly, "4", false),
+            (eur, Count::AtLeast, "2", true),
+            (eur, Count::AtLeast, "3", false),
+            (eur, Count::AtMost, "2", true),
+            (eur, Count::AtMost, "1", false),
+            ("accounts[currency=gbp]", Count::Exactly, "0", true),
+        ] {
+            let result = variable_node_count(&w, path, "out", want, how);
+            assert_eq!(result.is_ok(), holds, "{path} {want}");
+        }
+        let (kind, message) = failure(variable_node_count(&w, eur, "out", "1", Count::AtMost));
+        assert_eq!(kind, crate::failure::FailureKind::Assertion);
+        assert_eq!(
+            message,
+            "    expected: node \"accounts[currency=eur]\" of variable \"out\" to have at most 1 elements\n    actual:   2"
+        );
+    }
+
+    #[test]
+    fn a_variable_count_step_classes_a_document_miss_apart_from_bad_input() {
+        use crate::failure::FailureKind::{Assertion, Input};
+        let mut w = world_with("out", ACCOUNTS);
+        w.vars.set("text", "not json".to_string());
+        for (path, name, kind) in [
+            ("missing", "out", Assertion),
+            ("accounts[", "out", Input),
+            ("accounts[0].currency", "out", Input),
+            ("accounts", "text", Input),
+            ("accounts", "nope", Input),
+        ] {
+            let got = failure(variable_node_count(&w, path, name, "1", Count::Exactly));
+            assert_eq!(got.0, kind, "{path} of {name}: {}", got.1);
+        }
+    }
+
+    #[test]
+    fn extract_from_a_variable_names_the_missing_path() {
+        let mut w = world_with("out", ACCOUNTS);
+        let error = extract_json_from_variable(&mut w, "accounts[0].missing", "out", "c", false)
+            .expect_err("nothing there");
+        assert_eq!(error.kind, crate::failure::FailureKind::Input);
+        assert_eq!(
+            error.message,
+            "path root.accounts[0].missing does not exist"
+        );
+    }
+
+    #[test]
+    fn only_a_final_hash_segment_is_a_count() {
+        for path in ["#", "accounts.#", "accounts . #", "root.#", "a[x=1].#"] {
+            assert!(ends_in_count(path), "{path}");
+        }
+        for path in ["c#", "skills.c#", "['#']", "a.#.b", "accounts"] {
+            assert!(!ends_in_count(path), "{path}");
+        }
     }
 }

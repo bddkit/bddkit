@@ -66,6 +66,9 @@ fn json_assertions_work_over_a_variable_a_plugin_published() {
     And I pull the user id out of variable "echo_doc"
     And variable "uid" should be equal to "7"
     And variable "digits" should be equal to "7"
+    And the JSON node "user.roles" of variable "echo_doc" should have 2 elements
+    And the JSON node "user.roles" of variable "echo_doc" should have at least 2 elements
+    And the JSON node "user.roles" of variable "echo_doc" should have at most 2 elements
 "#,
     )
     .expect("write feature");

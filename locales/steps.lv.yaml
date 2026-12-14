@@ -17,6 +17,9 @@ VariableEmpty: pārbauda, vai mainīgā teksts ir tukšs vai sastāv tikai no at
 VariableContainsJson: pārbauda, vai mainīgā teksts ir JSON, kas satur šo JSON, ar tādu pašu salīdzināšanu kā atbildes saturam
 VariableEqualsJson: pārbauda, vai mainīgā teksts ir JSON, kas precīzi vienāds ar šo JSON
 VariableNotContainsJson: pārbauda, vai mainīgā teksts ir JSON, kas nesatur šo JSON
+VariableNodeCount: pārbauda, vai JSON ceļš mainīgā tekstā atlasa tieši tik daudz elementu (masīva garums vai filtra atbilstību skaits)
+VariableNodeCountAtLeast: pārbauda, vai JSON ceļš mainīgā tekstā atlasa vismaz tik daudz elementu
+VariableNodeCountAtMost: pārbauda, vai JSON ceļš mainīgā tekstā atlasa ne vairāk kā tik daudz elementu
 ExtractJsonFromVariableGlobal: nolasa JSON ceļu no mainīgā teksta mainīgajā, kas redzams visam failam
 ExtractJsonFromVariable: nolasa JSON ceļu no mainīgā teksta mainīgajā
 ExtractRegexFromVariableGlobal: nolasa regulārās izteiksmes pirmo tveršanas grupu no mainīgā teksta mainīgajā, kas redzams visam failam

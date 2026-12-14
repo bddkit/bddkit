@@ -36,6 +36,9 @@ pub enum StepId {
     VariableContainsJson,
     VariableEqualsJson,
     VariableNotContainsJson,
+    VariableNodeCount,
+    VariableNodeCountAtLeast,
+    VariableNodeCountAtMost,
     ExtractJsonFromVariable,
     ExtractJsonFromVariableGlobal,
     ExtractRegexFromVariable,
@@ -157,6 +160,27 @@ pub const BUILTIN_STEPS: &[StepDef] = &[
         "vars",
         r#"variable "{name}" should not contain JSON:"#,
         "asserts a variable's text is JSON that does not contain this JSON",
+        OptionsSource::Global,
+    ),
+    assertion(
+        StepId::VariableNodeCount,
+        "vars",
+        r#"the JSON node "{path}" of variable "{name}" should have {count:uint} elements"#,
+        "asserts a JSON path of a variable's text selects this many elements: an array's length, or a filter's matches",
+        OptionsSource::Global,
+    ),
+    assertion(
+        StepId::VariableNodeCountAtLeast,
+        "vars",
+        r#"the JSON node "{path}" of variable "{name}" should have at least {count:uint} elements"#,
+        "asserts a JSON path of a variable's text selects at least this many elements",
+        OptionsSource::Global,
+    ),
+    assertion(
+        StepId::VariableNodeCountAtMost,
+        "vars",
+        r#"the JSON node "{path}" of variable "{name}" should have at most {count:uint} elements"#,
+        "asserts a JSON path of a variable's text selects at most this many elements",
         OptionsSource::Global,
     ),
     action(
@@ -698,6 +722,7 @@ impl Args {
 
 /// One `match` instead of boxed futures and trait objects.
 pub async fn dispatch(w: &mut World, id: StepId, a: &Args) -> AttemptResult {
+    use vars::Count;
     let result: Result<(), StepError> = match id {
         StepId::ExpectEventually => {
             w.arm_options(OptionsLayer::default());
@@ -751,6 +776,15 @@ pub async fn dispatch(w: &mut World, id: StepId, a: &Args) -> AttemptResult {
         }
         StepId::VariableNotContainsJson => {
             return vars::variable_not_contains_json(w, a.cap(0), a.docstring.as_ref());
+        }
+        StepId::VariableNodeCount => {
+            return vars::variable_node_count(w, a.cap(0), a.cap(1), a.cap(2), Count::Exactly);
+        }
+        StepId::VariableNodeCountAtLeast => {
+            return vars::variable_node_count(w, a.cap(0), a.cap(1), a.cap(2), Count::AtLeast);
+        }
+        StepId::VariableNodeCountAtMost => {
+            return vars::variable_node_count(w, a.cap(0), a.cap(1), a.cap(2), Count::AtMost);
         }
         StepId::ExtractJsonFromVariable => {
             vars::extract_json_from_variable(w, a.cap(0), a.cap(1), a.cap(2), false)
