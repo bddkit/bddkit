@@ -28,8 +28,24 @@ Text reaches a variable from many places: a response body, a column, a cookie, a
 | `variable "<name>" should contain JSON:` (doc string) | loose JSON matching, `@variableType` / `@arrayLength` / `@regExp` included; the `api` plugin's `the response body contains JSON` matches the same way |
 | `variable "<name>" should equal JSON:` (doc string) | strict JSON matching, as `the response body equals JSON` in the `api` plugin |
 | `variable "<name>" should not contain JSON:` (doc string) | the negation of `should contain JSON:` |
-| `extract "<path>" from variable "<name>" as JSON as "<target>"` | a JSON path of the variable's text into `<target>`; `global` suffix makes it visible to every scenario of the file |
+| `the JSON node "<path>" of variable "<name>" should have <count> elements` / `at least <count> elements` / `at most <count> elements` | how many elements a JSON path of the variable's text selects |
+| `extract "<path>" from variable "<name>" as JSON as "<target>"` | the one node a JSON path of the variable's text selects, into `<target>`; `global` suffix makes it visible to every scenario of the file |
 | `extract "<regex>" from variable "<name>" as "<target>"` | the first capture group of the first match into `<target>`; a regex with no group is an error; `global` suffix as above |
+
+## JSON paths over a variable
+
+The count steps and `extract … as JSON` read the same paths as the `api` plugin's JSON steps: keys, indexes, filters (`accounts[currency=usd].id`), comparisons and conversion functions. The [grammar is in the `bddkit-crate-json` README](https://github.com/bddkit/bddkit-crate-json/blob/v0.2.0/README.md#paths).
+
+```gherkin
+Then the JSON node "accounts[currency=eur]" of variable "out" should have at least 2 elements
+When extract "accounts[currency=usd].id" from variable "out" as JSON as "accountUsd"
+```
+
+`extract` wants exactly one node. A path that selects none or several fails the step with class `input`, and the message says which: `2 elements of accounts match currency=eur; narrow the filter or use an index`. A path that ends in `#` (`accounts.#`, `accounts[currency=eur].#`) stores the count instead.
+
+A count step counts by the rule of `#`: after a key or an index, the length of the array there; after a filter, the number of matches, 0 for none. A count that does not hold, a path the document does not have, or a path that reaches several arrays where `#` needs one is an `assertion` failure. A malformed path or a value of the wrong type for it is an `input` failure.
+
+## Failures
 
 A variable that is not set fails the step. So does a JSON step over a variable whose text is not JSON; the error names the variable and the parse error and does not report a mismatch. Every variable assertion, `should be equal to` included, fails on its first mismatch even under `I expect the next assertion to pass …`: nothing runs between two attempts, so the value cannot change and polling it would only burn the timeout.
 
