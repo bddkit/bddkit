@@ -1,0 +1,30 @@
+name: Dependencies
+
+# A new advisory appears without any change to the code, hence the weekly run.
+on:
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      # `-W unmaintained`: an unmaintained crate is reported and does not fail.
+      # The test fixtures have their own lock files.
+      - run: |
+          status=0
+          for manifest in Cargo.toml tests/fixtures/*/Cargo.toml; do
+            cargo deny --locked --manifest-path "$manifest" --config "$PWD/deny.toml" \
+              check -W unmaintained advisories sources || status=1
+          done
+          exit $status

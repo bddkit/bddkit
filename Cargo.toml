@@ -12,6 +12,7 @@ keywords = ["bdd", "gherkin", "testing", "acceptance", "api"]
 categories = ["development-tools::testing", "command-line-utilities"]
 exclude = [
     "/.github",
+    "/deny.toml",
     "/.idea",
     "/tests",
     "/selftest",

@@ -1,0 +1,24 @@
+# What `cargo deny check advisories sources` fails on (.github/workflows/deny.yml).
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+# The default looks at direct dependencies only.
+unsound = "all"
+# A warning, not a failure: the workflow passes `-W unmaintained`, which has no key here.
+unmaintained = "all"
+ignore = [
+    { id = "RUSTSEC-2026-0367", reason = "the plugin installer never calls extract(); fixed in zip >= 9.0; it reads entries into memory" },
+    { id = "RUSTSEC-2026-0368", reason = "the plugin installer never calls extract(); fixed in zip >= 9.0; it reads entries into memory" },
+    { id = "RUSTSEC-2026-0369", reason = "the plugin installer never calls extract(); fixed in zip >= 9.0; it reads entries into memory" },
+    { id = "RUSTSEC-2026-0429", reason = "the plugin installer never calls extract(); fixed in zip >= 9.0; it reads entries into memory" },
+    { id = "RUSTSEC-2026-0546", reason = "the plugin installer never calls extract(); fixed in zip >= 9.0; it reads entries into memory" },
+    { id = "RUSTSEC-2026-0545", reason = "zip's AES support is not enabled; fixed in zip >= 9.0" },
+    { id = "RUSTSEC-2026-0547", reason = "zip's legacy decoders are not enabled, only deflate; fixed in zip >= 9.0" },
+    { id = "RUSTSEC-2026-0548", reason = "ZipStreamReader is not used; the installer reads through ZipArchive; fixed in zip >= 9.0.5" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
