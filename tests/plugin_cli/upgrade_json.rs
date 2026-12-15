@@ -9,7 +9,7 @@ use std::process::Output;
 /// binary itself the latest release.
 fn plugins_only_ready(sandbox: &Sandbox, github: &str, stub: &Stub) {
     sandbox.install_echo(github, stub);
-    stub.index(&ABI_INDEX.replace("\"6\"", "\"5\""));
+    stub.index(&ABI_INDEX.replace("\"7\"", "\"6\""));
     stub.publish("bddkit/echo-plugin", "0.2.0");
     stub.latest("bddkit/bddkit", CURRENT);
     stub.set(
@@ -53,7 +53,7 @@ async fn a_plugin_without_a_release_is_a_refusal_and_still_exit_1() {
     let (stub, github) = spawn().await;
     let sandbox = Sandbox::new("json-blocked");
     abi_upgrade_ready(&sandbox, &github, &stub, 0);
-    stub.index(&ABI_INDEX.replace("      \"6\": 0.2.0\n", ""));
+    stub.index(&ABI_INDEX.replace("      \"7\": 0.2.0\n", ""));
 
     let out = sandbox.upgrade(&github, &["--check", "--json"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
@@ -258,7 +258,7 @@ async fn plugins_every_one_refused_by_the_running_binary_are_reported_not_droppe
     command
         .arg("--bddkit-dir")
         .arg(&sandbox.plug)
-        .env("BDDKIT_ECHO_FIXTURE_ABI", "6");
+        .env("BDDKIT_ECHO_FIXTURE_ABI", "7");
     let out = super::output_retrying(&mut command);
     assert!(out.status.success(), "{}", text(&out));
     let done = report(&out);

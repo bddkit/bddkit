@@ -72,6 +72,8 @@ pub struct World {
     /// Non-fatal notices raised by the step just executed, drained by the
     /// runner into that step's report entry. Never survives past one step.
     pub warnings: Vec<String>,
+    /// Per feature file: what the end hooks warned of, printed with the file.
+    pub hook_warnings: Vec<String>,
     /// Per feature file. Set by `run_file` once it knows the file; off until then.
     pub trace: crate::events::Trace,
     /// Per feature file: the secrets this file has met. Masks nothing until
@@ -100,6 +102,7 @@ impl World {
             workspace,
             artifacts,
             warnings: Vec::new(),
+            hook_warnings: Vec::new(),
             trace: crate::events::Trace::off(),
             redactor: Redactor::disabled(),
             counters: None,

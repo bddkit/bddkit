@@ -81,6 +81,8 @@ pub struct FileResult {
     /// The feature's own tags.
     pub tags: Vec<ReportTag>,
     pub scenarios: Vec<ScenarioResult>,
+    /// What the plugins' end hooks warned of, already masked.
+    pub warnings: Vec<String>,
 }
 
 impl FileResult {
@@ -165,6 +167,12 @@ pub fn render_file(r: &FileResult) -> String {
                 s.name
             ));
         }
+    }
+    for w in &r.warnings {
+        out.push_str(&format!(
+            "\nWARN  {} › plugin hook\n  {w}\n",
+            display_path(&r.path)
+        ));
     }
     out
 }
@@ -414,6 +422,7 @@ mod tests {
             line: 1,
             description: String::new(),
             tags: Vec::new(),
+            warnings: Vec::new(),
             scenarios: vec![ScenarioResult {
                 name: "user login".to_string(),
                 line: 34,
@@ -460,6 +469,7 @@ mod tests {
             line: 1,
             description: String::new(),
             tags: Vec::new(),
+            warnings: Vec::new(),
             scenarios: vec![ScenarioResult {
                 name: "shadowed global".to_string(),
                 line: 5,
@@ -494,6 +504,7 @@ mod tests {
             line: 1,
             description: String::new(),
             tags: Vec::new(),
+            warnings: Vec::new(),
             scenarios: vec![
                 ScenarioResult {
                     name: "first".into(),

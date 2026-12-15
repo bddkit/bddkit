@@ -7,7 +7,8 @@
 //! fields of the `json` and `http` diagnostics all join the set first, on
 //! every status, even for a reply whose diagnostics are then dropped.
 
-use super::abi::{Diagnostic, DispatchResult};
+use super::abi::{Diagnostic, DispatchResult, HookReply};
+use super::library::Hook;
 use crate::diagnostic::{HttpDiagnostic, SqlDiagnostic};
 use crate::events::Trace;
 use crate::failure::FailureKind;
@@ -28,6 +29,8 @@ pub struct Plain {
     pub content: Option<String>,
     pub path: Option<String>,
     pub media_type: Option<String>,
+    pub url: Option<String>,
+    pub started_at_unix_ms: Option<i64>,
     pub in_dump: bool,
     /// The instance the diagnostic concerns; absent: the selected one.
     pub resource: Option<String>,
@@ -126,11 +129,30 @@ fn one(diagnostic: &Diagnostic, redactor: &Redactor, selected: &str) -> Result<S
                 content,
                 path: diagnostic.path.clone(),
                 media_type: diagnostic.media_type.clone(),
+                url: diagnostic
+                    .url
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                started_at_unix_ms: diagnostic
+                    .started_at_unix_ms
+                    .as_ref()
+                    .and_then(Value::as_i64),
                 in_dump,
                 resource: diagnostic.resource.clone(),
             }))
         }
     }
+}
+
+/// `http(s)://` and something after it. The host never fetches it.
+pub fn is_web_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    ["http://", "https://"].iter().any(|scheme| {
+        lower
+            .strip_prefix(scheme)
+            .is_some_and(|rest| !rest.is_empty())
+    })
 }
 
 impl Shown {
@@ -389,4 +411,220 @@ pub fn context_dumps(
         }
     }
     dumps
+}
+
+/// One answered end hook, as `Plugins::end_hooks` returns it. `reply` is the
+/// raw reply or why there is none, and quotes nothing of it.
+pub struct HookCall {
+    pub group: String,
+    pub instance: String,
+    /// The `artifacts_dir` the hook was given.
+    pub dir: std::path::PathBuf,
+    pub reply: Result<String, String>,
+}
+
+impl Plugins {
+    /// Whether the plugin of `lib` exports `hook`.
+    pub fn exports_hook(&self, hook: Hook, lib: usize) -> bool {
+        self.libs[lib].has_hook(hook)
+    }
+
+    /// Calls `hook` for each named handle whose plugin exports it, one fresh
+    /// artifact directory each. A handle that is not registered is skipped: an
+    /// interrupt's early shutdown may already have dropped it, and a hook must
+    /// not reach an instance that is gone. Blocking FFI.
+    pub fn end_hooks(
+        &self,
+        hook: Hook,
+        handles: &[(usize, u64)],
+        artifacts: &crate::artifacts::Artifacts,
+    ) -> Vec<HookCall> {
+        let mut calls = Vec::new();
+        for (lib, handle) in handles {
+            let library = &self.libs[*lib];
+            if !library.has_hook(hook) {
+                continue;
+            }
+            let named = self
+                .registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&(*lib, *handle))
+                .cloned();
+            let Some((group, instance)) = named else {
+                continue;
+            };
+            let dir = artifacts.next_dir();
+            let request = serde_json::json!({ "artifacts_dir": dir.display().to_string() });
+            let reply = library
+                .end_hook(hook, *handle, &request.to_string())
+                .map_or_else(
+                    || Err("it exports no such hook".to_string()),
+                    |reply| reply.map_err(|error| format!("{error:#}")),
+                );
+            calls.push(HookCall {
+                group,
+                instance,
+                dir,
+                reply,
+            });
+        }
+        calls
+    }
+}
+
+/// What a hook's reply yields: the media to emit and the warnings to print.
+/// Everything the reply reveals is registered first, on any `ok`; then each
+/// diagnostic stands or falls alone, so a refused one never costs the video
+/// beside it. A hook returns file references only: `content`, an `http` or
+/// `sql` diagnostic, and a diagnostic with neither a `path` nor a `url` (or
+/// both) are warnings and are not written. Nothing quotes a url or a path.
+pub fn absorb_hook(raw: &str, redactor: &Redactor, selected: &str) -> (Vec<Plain>, Vec<String>) {
+    let reply = HookReply::parse(raw);
+    for secret in &reply.secrets {
+        redactor.secret(secret);
+    }
+    let mut warnings = Vec::new();
+    if reply.malformed {
+        warnings.push("it returned a malformed reply".to_string());
+    } else if !reply.ok {
+        warnings.push(format!(
+            "it failed: {}",
+            reply.error.as_deref().unwrap_or("no message")
+        ));
+    }
+    if reply.unreadable > 0 {
+        warnings.push(format!("{} diagnostics did not parse", reply.unreadable));
+    }
+    let mut media = Vec::new();
+    // A reply that is no envelope yields its secrets and a warning, no media.
+    let diagnostics = if reply.malformed {
+        &[][..]
+    } else {
+        &reply.diagnostics[..]
+    };
+    for diagnostic in diagnostics {
+        match one_media(diagnostic, redactor, selected) {
+            Ok(item) => media.push(item),
+            Err(why) => warnings.push(why),
+        }
+    }
+    (media, warnings)
+}
+
+fn one_media(
+    diagnostic: &Diagnostic,
+    redactor: &Redactor,
+    selected: &str,
+) -> Result<Plain, String> {
+    if diagnostic.content.is_some() || matches!(diagnostic.kind.as_str(), "http" | "sql") {
+        return Err("a diagnostic with content is not supported here and is not written".into());
+    }
+    if diagnostic.path.is_some() == diagnostic.url.is_some() {
+        return Err("a diagnostic names exactly one of path and url".into());
+    }
+    if let Some(url) = &diagnostic.url
+        && !url.as_str().is_some_and(is_web_url)
+    {
+        return Err("a diagnostic's url must be a string, http or https".into());
+    }
+    match one(diagnostic, redactor, selected)? {
+        Shown::Plain(plain) => Ok(plain),
+        Shown::Http { .. } | Shown::Sql { .. } => Err("a diagnostic is not a file".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn absorbed(reply: &str) -> (Vec<Plain>, Vec<String>) {
+        absorb_hook(reply, &Redactor::disabled(), "main")
+    }
+
+    #[test]
+    fn only_http_and_https_urls_are_web_urls() {
+        assert!(is_web_url("http://a.test/v.mp4") && is_web_url("HTTPS://a.test"));
+        for bad in [
+            "ftp://a.test",
+            "file:///tmp/v.mp4",
+            "https://",
+            "a.test",
+            "",
+        ] {
+            assert!(!is_web_url(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_hook_keeps_each_file_reference_and_warns_of_the_rest_without_quoting() {
+        let (media, warnings) = absorbed(
+            r#"{"ok":true,"diagnostics":[
+                {"kind":"video","title":"V","path":"v.mp4"},
+                {"kind":"video","title":"L","url":"https://a.test/v.mp4?token=quoted-secret"},
+                {"kind":"text","title":"T","content":"quoted-content"},
+                {"kind":"video","title":"F","url":"ftp://a.test/quoted-ftp"},
+                {"kind":"video","title":"Both","path":"v.mp4","url":"https://a.test/v.mp4"},
+                {"kind":"video","title":"Neither"},
+                {"kind":"video","path":"v.mp4"}
+            ]}"#,
+        );
+        let titles: Vec<_> = media.iter().map(|m| m.title.as_str()).collect();
+        assert_eq!(titles, ["V", "L"]);
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        let text = warnings.join("\n");
+        assert!(!text.contains("quoted"), "{text}");
+    }
+
+    #[test]
+    fn a_dispatch_reply_with_a_url_key_of_any_value_is_not_refused() {
+        for extra in [
+            r#""url": "file:///x""#,
+            r#""url": 5"#,
+            r#""started_at_unix_ms": "x""#,
+            r#""started_at_unix_ms": 1.5"#,
+        ] {
+            let reply: DispatchResult = serde_json::from_str(&format!(
+                r#"{{"status":"passed","diagnostics":[{{"kind":"text","title":"t","content":"c",{extra}}}]}}"#
+            ))
+            .expect("parses");
+            let shown = absorb(&reply, &Redactor::disabled(), "main").expect("accepted");
+            assert_eq!(shown.len(), 1, "{extra}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_hook_reply_yields_no_media_but_still_its_secrets() {
+        let redactor = Redactor::new(
+            &crate::privacy::Privacy::default(),
+            crate::privacy::Secrets::new(1),
+        );
+        let (media, warnings) = absorb_hook(
+            r#"{"secrets":["a-secret-value"],"diagnostics":[{"kind":"video","title":"V","path":"v.mp4"}]}"#,
+            &redactor,
+            "main",
+        );
+        assert!(media.is_empty());
+        assert_eq!(warnings, ["it returned a malformed reply"]);
+        assert_eq!(redactor.mask("x a-secret-value y"), "x *** y");
+    }
+
+    #[test]
+    fn a_hook_url_that_is_not_a_web_string_is_a_warning() {
+        let (media, warnings) = absorbed(
+            r#"{"ok":true,"diagnostics":[{"kind":"video","title":"N","url":5},{"kind":"video","title":"V","url":"https://a.test/v.mp4","started_at_unix_ms":"x"}]}"#,
+        );
+        assert_eq!(media.len(), 1);
+        assert_eq!(media[0].started_at_unix_ms, None);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_hook_still_yields_its_media_and_one_warning() {
+        let (media, warnings) = absorbed(
+            r#"{"ok":false,"error":"it broke","diagnostics":[{"kind":"video","title":"V","path":"v.mp4"}]}"#,
+        );
+        assert_eq!(media.len(), 1);
+        assert_eq!(warnings, ["it failed: it broke"]);
+    }
 }

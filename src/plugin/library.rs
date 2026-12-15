@@ -18,6 +18,23 @@ type HandleFn = unsafe extern "C" fn(u64) -> *mut c_char;
 type FreeFn = unsafe extern "C" fn(*mut c_char);
 type StepValidateFn = unsafe extern "C" fn(u32, *const c_char) -> *mut c_char;
 type SelectInstanceFn = unsafe extern "C" fn(u64, *const c_char) -> *mut c_char;
+type HookFn = unsafe extern "C" fn(u64, *const c_char) -> *mut c_char;
+
+/// The two optional ABI 6 symbols that end a scenario or a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hook {
+    ScenarioEnd,
+    FileEnd,
+}
+
+impl Hook {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ScenarioEnd => "scenario_end",
+            Self::FileEnd => "file_end",
+        }
+    }
+}
 
 /// One loaded plugin binary.
 ///
@@ -44,6 +61,8 @@ pub struct Library {
     validate_step: Option<StepValidateFn>,
     select_instance: Option<SelectInstanceFn>,
     failure_context: Option<HandleFn>,
+    scenario_end: Option<HookFn>,
+    file_end: Option<HookFn>,
     free_string: FreeFn,
     _library: libloading::Library,
 }
@@ -163,6 +182,17 @@ impl Library {
             .ok()
             .map(|symbol| *symbol);
 
+        // Optional: a plugin that has nothing to hand over when a scenario or a
+        // file ends exports neither.
+        // SAFETY: as for the first `library.get` above.
+        let scenario_end: Option<HookFn> = unsafe { library.get(b"bddkit_scenario_end\0") }
+            .ok()
+            .map(|symbol| *symbol);
+        // SAFETY: as for the first `library.get` above.
+        let file_end: Option<HookFn> = unsafe { library.get(b"bddkit_file_end\0") }
+            .ok()
+            .map(|symbol| *symbol);
+
         // SAFETY: `manifest_fn` was resolved from this library with its declared
         // signature after the ABI check, and takes no arguments.
         let manifest_ptr = unsafe { manifest_fn() };
@@ -207,6 +237,8 @@ impl Library {
             validate_step,
             select_instance,
             failure_context,
+            scenario_end,
+            file_end,
             free_string,
             _library: ManuallyDrop::into_inner(library),
         })
@@ -222,6 +254,29 @@ impl Library {
 
     pub fn has_failure_context(&self) -> bool {
         self.failure_context.is_some()
+    }
+
+    pub fn has_hook(&self, hook: Hook) -> bool {
+        self.hook(hook).is_some()
+    }
+
+    fn hook(&self, hook: Hook) -> Option<HookFn> {
+        match hook {
+            Hook::ScenarioEnd => self.scenario_end,
+            Hook::FileEnd => self.file_end,
+        }
+    }
+
+    /// The raw reply of an end hook; `None` when the plugin exports no such
+    /// symbol, which is not a failure. The caller parses it, and its error
+    /// quotes nothing of the reply.
+    pub fn end_hook(&self, hook: Hook, handle: u64, request: &str) -> Option<Result<String>> {
+        let function = self.hook(hook)?;
+        Some(self.call_with(hook.name(), request, |argument| {
+            // SAFETY: `function` was resolved from this library with this
+            // exact signature, and the plugin only reads from `argument`.
+            unsafe { function(handle, argument) }
+        }))
     }
 
     /// The raw reply of `bddkit_failure_context`; `None` when the plugin
@@ -651,6 +706,23 @@ pub fn check_select_instance(
         "bddkit_select_instance",
         exports_select,
         "the selection is per feature file and a shared handle is not",
+        concurrency,
+    )
+}
+
+pub fn check_end_hook(
+    name: &str,
+    concurrency_mode: Concurrency,
+    hook: Hook,
+    exported: bool,
+    concurrency: usize,
+) -> Result<()> {
+    check_per_file_symbol(
+        name,
+        concurrency_mode,
+        &format!("bddkit_{}", hook.name()),
+        exported,
+        "the end of a scenario or a file is the end of one worker's own, and a shared handle has none",
         concurrency,
     )
 }

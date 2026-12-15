@@ -17,6 +17,7 @@ mod cli_surfaces;
 mod common;
 mod diagnostics;
 mod dispatch_keys;
+mod end_hooks;
 mod evidence;
 mod expressions;
 mod failure_class;

@@ -3,10 +3,12 @@ use crate::failure::{FailureKind, StepError};
 use crate::feature::{ExpandedStep, LoadedFeature, ScenarioRef};
 use crate::options::Options;
 use crate::plugin::abi::{DispatchRequest, OptionsJson, Status};
+use crate::plugin::library::Hook;
 use crate::polling::{AttemptError, Polling};
 use crate::report::render_file;
 use crate::report::{FileResult, ScenarioResult, StepResult, StepStatus};
 use crate::steps::{Args, OptionsSource, Registry, StepId, StepKind, StepTarget, dispatch};
+mod end_hooks;
 mod plugin_step;
 pub mod requires;
 mod results;
@@ -15,6 +17,7 @@ use crate::unique::Generator;
 use crate::vars::{VarStack, interpolate, interpolate_with};
 use crate::world::World;
 use anyhow::Result;
+use end_hooks::reset_failure;
 use results::{file_result, panicked_file, report_tags};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -876,6 +879,7 @@ pub async fn run_file(lf: Arc<LoadedFeature>, ctx: Arc<RunContext>) -> FileResul
     for (scenario_ref, ex, why) in &skipped {
         world.trace.scenario_skipped(&lf, *scenario_ref, ex, why);
     }
+    end_hooks::run(&mut world, &ctx, Hook::FileEnd, None).await;
     // Every exit path of this function, including a file whose scenarios all
     // failed. A panicking file cannot reach here — its handles stay in the
     // registry and `Plugins::shutdown` sweeps them after the pool drains.
@@ -913,30 +917,13 @@ pub async fn run_file(lf: Arc<LoadedFeature>, ctx: Arc<RunContext>) -> FileResul
         }
     }
 
-    file_result(&lf, &world.redactor, scenarios)
-}
-
-/// The FFI half of the scenario reset. It is here rather than in
-/// `World::reset_scenario` because the call is blocking and this is the async
-/// context that can hand it to `spawn_blocking`; runs with no plugin loaded
-/// pay nothing.
-///
-/// A reset that fails is this scenario's failure, exactly as a failing
-/// Background step would be: running its steps against state the plugin could
-/// not clear is how a suite goes green for the wrong reason.
-async fn reset_failure(world: &World, ctx: &RunContext) -> Option<(String, FailureKind)> {
-    let plugins = ctx.plugins.clone()?;
-    // Only what THIS file has touched. A file with no plugin steps has an
-    // empty list and does no work here at all.
-    let handles = world.plugins.to_reset();
-    if handles.is_empty() {
-        return None;
-    }
-    let text = match tokio::task::spawn_blocking(move || plugins.reset_instances(&handles)).await {
-        Ok(result) => format!("  scenario reset\n{}", result.err()?),
-        Err(error) => format!("  scenario reset\nthe plugin reset task failed: {error}"),
-    };
-    Some((world.redactor.mask(&text), FailureKind::Reset))
+    let mut result = file_result(&lf, &world.redactor, scenarios);
+    // Masked again with the file's final set, like the texts above.
+    result.warnings = std::mem::take(&mut world.hook_warnings)
+        .iter()
+        .map(|warning| world.redactor.mask(warning))
+        .collect();
+    result
 }
 
 /// Runs one scenario (or one outline row) of `lf`: the reset, the Background
@@ -957,6 +944,7 @@ async fn run_scenario(
     let steps =
         run_scenario_steps(world, lf, ctx, scenario_ref, ex, background, &mut failure).await;
     let duration = started.elapsed();
+    end_hooks::run(world, ctx, Hook::ScenarioEnd, Some(ex.line)).await;
     world.trace.scenario_finished(
         failure.as_ref().map(|(text, kind)| (text.as_str(), *kind)),
         duration,

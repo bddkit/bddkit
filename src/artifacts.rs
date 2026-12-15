@@ -59,6 +59,8 @@ pub fn media_type(name: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "pdf" => "application/pdf",
         "zip" => "application/zip",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
         _ => "application/octet-stream",
     }
 }
@@ -91,6 +93,17 @@ impl Artifacts {
                 .collect::<Vec<_>>()
                 .join("/"),
         )
+    }
+
+    /// A file a plugin reported, as the stream carries it: its path under the
+    /// root (copied in first when it lies outside) and its size.
+    pub fn reference(&self, source: &Path) -> std::io::Result<(String, u64)> {
+        let size = source.metadata()?.len();
+        let path = match self.relative(source) {
+            Some(path) => path,
+            None => self.copy_in(source)?,
+        };
+        Ok((path, size))
     }
 
     /// Copies a file from outside the root in, under its own file name.

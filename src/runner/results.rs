@@ -37,6 +37,7 @@ pub(super) fn file_result(
                 .map(|(name, line)| (name.as_str(), *line)),
         ),
         scenarios,
+        warnings: Vec::new(),
     }
 }
 

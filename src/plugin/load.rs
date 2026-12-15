@@ -46,6 +46,15 @@ pub(super) fn libraries(entries: Vec<lock::LockEntry>, concurrency: usize) -> Re
             lib.has_reset_scenario(),
             concurrency,
         )?;
+        for hook in [library::Hook::ScenarioEnd, library::Hook::FileEnd] {
+            library::check_end_hook(
+                &lib.name,
+                lib.manifest.concurrency,
+                hook,
+                lib.has_hook(hook),
+                concurrency,
+            )?;
+        }
         library::check_failure_context(
             &lib.name,
             lib.manifest.concurrency,

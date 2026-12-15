@@ -340,6 +340,35 @@ fn a_plugin_without_a_reset_loads_at_any_concurrency() {
 }
 
 #[test]
+fn a_shared_plugin_exporting_an_end_hook_is_refused_in_parallel_only() {
+    for (hook, symbol) in [
+        (Hook::ScenarioEnd, "bddkit_scenario_end"),
+        (Hook::FileEnd, "bddkit_file_end"),
+    ] {
+        let error =
+            check_end_hook("echo", Concurrency::Shared, hook, true, 2).expect_err("refused");
+        let text = format!("{error:#}");
+        assert!(
+            text.contains(symbol) && text.contains("per_worker"),
+            "{text}"
+        );
+        check_end_hook("echo", Concurrency::Shared, hook, true, 1).expect("one worker");
+        check_end_hook("echo", Concurrency::Shared, hook, false, 8).expect("no export");
+        check_end_hook("browser", Concurrency::PerWorker, hook, true, 8).expect("per_worker");
+    }
+}
+
+#[test]
+fn the_fixture_exports_both_end_hooks_and_an_absent_one_is_none() {
+    let mut lib = Library::load("echo", &fixture()).expect("loads");
+    assert!(lib.has_hook(Hook::ScenarioEnd) && lib.has_hook(Hook::FileEnd));
+    let request = r#"{"artifacts_dir":"/nonexistent-bddkit-hook"}"#;
+    assert!(lib.end_hook(Hook::FileEnd, 1, request).is_some());
+    lib.file_end = None;
+    assert!(lib.end_hook(Hook::FileEnd, 1, request).is_none());
+}
+
+#[test]
 fn probe_config_reaches_the_plugin() {
     let lib = Library::load("echo", &fixture()).expect("loads");
     let ok = lib
