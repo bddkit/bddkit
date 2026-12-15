@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/bddkit/bddkit/compare/v0.6.5...v0.7.0) - 2026-12-15
+
+### Added
+
+- *(plugin)* scenario_end and file_end hooks and the media event (ABI 6)
+- *(vars)* [**breaking**] filters in extract and count steps over a variable
+- *(telemetry)* send the version and ABI of each official plugin that loaded
+
+### Fixed
+
+- *(deps)* update crates with RustSec advisories or yanked versions
+- *(cli)* describe bddkit as acceptance testing for any system, not only an HTTP API
+- point the init config header and the old-config error at existing docs
+
+### Other
+
+- check dependencies with cargo deny
+- ABI 6 end hooks, the media event and the url diagnostic field
+- *(plugin)* move the ABI tests to their own file
+- update the plugin index's ABI map
+- JSON paths and count steps over a variable
+- *(steps)* move the registry tests to their own file
+- ignore the .openidea/ IDE folder
+- a short README and the reference split into one file per feature
+
 ## [0.6.5](https://github.com/bddkit/bddkit/compare/v0.6.4...v0.6.5) - 2026-12-09
 
 ### Added
