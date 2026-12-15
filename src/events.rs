@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+mod media;
 mod skipped;
 mod sources;
 pub use sources::{EVIDENCE_BUFFER, Sources, buffer_from_env, sources_from_env};
@@ -51,6 +52,9 @@ type Writer = Arc<Mutex<Option<JoinHandle<io::Result<()>>>>>;
 pub struct Events {
     tx: Sender<Value>,
     start: Instant,
+    /// The wall clock at `start`: the one reading `run_started` reports, so a
+    /// time a plugin sends converts onto the scale of `t`.
+    started_unix_ms: u64,
     writer: Writer,
 }
 
@@ -68,8 +72,15 @@ impl Events {
         Self {
             tx,
             start: Instant::now(),
+            started_unix_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(0)),
             writer: Arc::new(Mutex::new(Some(writer))),
         }
+    }
+
+    pub fn started_unix_ms(&self) -> u64 {
+        self.started_unix_ms
     }
 
     fn millis(&self) -> u64 {
@@ -930,15 +941,7 @@ impl Trace {
             }
         }
         if let Some(reported) = &diagnostic.path {
-            let source = dispatch_dir.join(reported);
-            let referenced = source.metadata().and_then(|meta| {
-                let path = match artifacts.relative(&source) {
-                    Some(path) => path,
-                    None => artifacts.copy_in(&source)?,
-                };
-                Ok((path, meta.len()))
-            });
-            match referenced {
+            match artifacts.reference(&dispatch_dir.join(reported)) {
                 Ok((path, size)) => {
                     payload["media_type"] = match diagnostic.media_type.as_deref() {
                         Some(declared) if !declared.is_empty() => declared.into(),

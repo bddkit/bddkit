@@ -415,6 +415,7 @@ mod tests {
             line: 1,
             description: String::new(),
             tags: Vec::new(),
+            warnings: Vec::new(),
             scenarios: [
                 None,
                 Some(FailureKind::Transport),

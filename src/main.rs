@@ -1334,7 +1334,7 @@ async fn run_suite(cli: RunArgs, probe: &mut telemetry::RunProbe) -> Result<i32>
             artifacts_dir: artifacts.root().display().to_string(),
             files: chains.iter().map(|chain| chain.files.len()).sum::<usize>(),
         };
-        events.emit("run_started", started.payload());
+        events.emit("run_started", started.payload(events.started_unix_ms()));
     }
     let mut ctx = suite::run_context(
         &cfg,

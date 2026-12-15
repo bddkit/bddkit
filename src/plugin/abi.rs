@@ -45,7 +45,10 @@ use std::sync::LazyLock;
 /// `secrets` and `detail` in the config replies (#211).
 ///
 /// 5: a step spec's `negative` (#311).
-pub const ABI_VERSION: u32 = 5;
+///
+/// 6: the optional `bddkit_scenario_end` and `bddkit_file_end`, a diagnostic's
+/// `url` and `started_at_unix_ms`, and the kind `video` (#358).
+pub const ABI_VERSION: u32 = 6;
 
 /// The oldest ABI generation this host still loads.
 pub const ABI_MIN: u32 = 3;
@@ -443,6 +446,16 @@ pub struct Diagnostic {
     /// The instance the diagnostic concerns; absent: the selected one.
     #[serde(default)]
     pub resource: Option<String>,
+    /// A file kept elsewhere, `http(s)` only. The host passes it through and
+    /// never fetches it; only a hook's reply turns it into a `media` event.
+    /// Kept as JSON like `content`: a dispatch reply of an older plugin may
+    /// hold a key of this name with any value, and that must not fail it.
+    #[serde(default)]
+    pub url: Option<serde_json::Value>,
+    /// When the recorded media began, by the clock of the machine bddkit runs
+    /// on. Read from a hook's reply only.
+    #[serde(default)]
+    pub started_at_unix_ms: Option<serde_json::Value>,
     /// False: evidence only, never in the console dump.
     #[serde(default)]
     pub in_dump: Option<bool>,
@@ -582,6 +595,52 @@ impl Envelope {
         } else {
             Err(self.error.unwrap_or_else(|| NO_MESSAGE.to_string()))
         }
+    }
+}
+
+/// The reply of `bddkit_scenario_end` and `bddkit_file_end`: the envelope plus
+/// `diagnostics` and `secrets`. Read leniently and never quoted: a malformed
+/// reply, or a diagnostic of it, is counted and the warning names neither.
+#[derive(Debug, Clone, Default)]
+pub struct HookReply {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub secrets: Vec<String>,
+    pub diagnostics: Vec<Diagnostic>,
+    /// Diagnostics that did not parse.
+    pub unreadable: usize,
+    /// The reply is not an object with a boolean `ok`.
+    pub malformed: bool,
+}
+
+impl HookReply {
+    /// Never fails: `secrets` are read even from a reply that is malformed
+    /// otherwise, because the caller registers them before it says anything.
+    pub fn parse(reply: &str) -> Self {
+        let value: serde_json::Value = serde_json::from_str(reply).unwrap_or_default();
+        let list = |key: &str| value.get(key).and_then(|v| v.as_array()).cloned();
+        let ok = value.get("ok").and_then(serde_json::Value::as_bool);
+        let mut parsed = Self {
+            ok: ok == Some(true),
+            malformed: ok.is_none(),
+            error: value
+                .get("error")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            secrets: list("secrets")
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect(),
+            ..Self::default()
+        };
+        for item in list("diagnostics").unwrap_or_default() {
+            match serde_json::from_value(item) {
+                Ok(diagnostic) => parsed.diagnostics.push(diagnostic),
+                Err(_) => parsed.unreadable += 1,
+            }
+        }
+        parsed
     }
 }
 

@@ -345,3 +345,27 @@ fn a_manifest_without_fields_parses_to_an_empty_map() {
         .expect("manifest parses");
     assert!(m.fields.is_empty());
 }
+
+#[test]
+fn a_hook_reply_keeps_what_parses_and_counts_what_does_not() {
+    let reply = HookReply::parse(
+        r#"{"ok":true,"secrets":["s1",7],"diagnostics":[{"kind":"video","title":"V","url":"https://x.test/v.mp4","started_at_unix_ms":-5},{"title":"no kind"},"nope"]}"#,
+    );
+    assert!(reply.ok && !reply.malformed);
+    assert_eq!(reply.secrets, ["s1"]);
+    assert_eq!(reply.diagnostics.len(), 1);
+    assert_eq!(
+        reply.diagnostics[0].started_at_unix_ms,
+        Some(serde_json::json!(-5))
+    );
+    assert_eq!(reply.unreadable, 2);
+}
+
+#[test]
+fn a_hook_reply_that_is_no_envelope_still_yields_its_secrets() {
+    let reply = HookReply::parse(r#"{"secrets":["kept"],"diagnostics":"nope"}"#);
+    assert!(reply.malformed && !reply.ok);
+    assert_eq!(reply.secrets, ["kept"]);
+    let garbage = HookReply::parse("not json at all");
+    assert!(garbage.malformed && garbage.secrets.is_empty());
+}

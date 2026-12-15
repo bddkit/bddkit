@@ -22,6 +22,12 @@ struct Instance {
     /// dropped, so a host test can observe `bddkit_drop_instance` from outside
     /// the process without an env var.
     drop_log: Option<String>,
+    /// A path the end hooks append a line to, so a host test can see from
+    /// outside the process which hooks were called, and in which order.
+    end_log: Option<String>,
+    /// Milliseconds `bddkit_drop_instance` waits, so a test can keep an
+    /// interrupt's cleanup running while a file still ends.
+    drop_delay_ms: u64,
 }
 
 /// Deliberately called OUTSIDE `guard`, and safe there only because it
@@ -65,7 +71,7 @@ pub extern "C" fn bddkit_abi_version() -> u32 {
     std::env::var("BDDKIT_ECHO_FIXTURE_ABI")
         .ok()
         .and_then(|abi| abi.parse().ok())
-        .unwrap_or(5)
+        .unwrap_or(6)
 }
 
 #[unsafe(no_mangle)]
@@ -75,7 +81,11 @@ pub extern "C" fn bddkit_manifest() -> *mut c_char {
     // safe" is a judgement each future edit has to make again.
     guard("envelope", || {
         serde_json::json!({
-            "name": "echo", "version": "0.1.0", "groups": ["echo"], "concurrency": "shared",
+            "name": "echo", "version": "0.1.0", "groups": ["echo"],
+            // `BDDKIT_ECHO_FIXTURE_MODE=per_worker` (set on the CHILD) declares the
+            // mode a plugin with per-file state needs, for the tests of the order
+            // in which a file ends.
+            "concurrency": if std::env::var("BDDKIT_ECHO_FIXTURE_MODE").as_deref() == Ok("per_worker") { "per_worker" } else { "shared" },
             // What a suite with no `resources.echo` section gets: one instance
             // named `default`, built from this body. Every key an instance
             // needs must be here — the host validates it at load like any
@@ -290,6 +300,8 @@ pub extern "C" fn bddkit_init_instance(request: *const c_char) -> *mut c_char {
         };
         let fail_reset = value["config"]["fail_reset"].as_bool().unwrap_or(false);
         let drop_log = value["config"]["drop_log"].as_str().map(str::to_string);
+        let end_log = value["config"]["end_log"].as_str().map(str::to_string);
+        let drop_delay_ms = value["config"]["drop_delay_ms"].as_u64().unwrap_or(0);
         let handle = NEXT_HANDLE.fetch_add(1, Ordering::SeqCst);
         let mut guard = INSTANCES.lock().expect("instances");
         guard.get_or_insert_with(HashMap::new).insert(
@@ -299,6 +311,8 @@ pub extern "C" fn bddkit_init_instance(request: *const c_char) -> *mut c_char {
                 attempts: 0,
                 fail_reset,
                 drop_log,
+                end_log,
+                drop_delay_ms,
             },
         );
         serde_json::json!({"ok": true, "handle": handle}).to_string()
@@ -592,14 +606,118 @@ pub extern "C" fn bddkit_failure_context(handle: u64) -> *mut c_char {
     })
 }
 
+/// What an end hook returns. `BDDKIT_ECHO_FIXTURE_HOOK` (set on the CHILD by a
+/// test) picks the reply: `video` (a file in `artifacts_dir`; unset, the reply
+/// is an empty envelope, so a test that did not ask sees no media),
+/// `url` (a link whose query is declared secret), `refuse` (`ok: false` beside
+/// a file), `mixed` (a text diagnostic and a link with a scheme that is not
+/// http, each beside a file), `malformed`
+/// (not JSON, after declaring a secret).
+fn end_hook(hook: &str, handle: u64, request: *const c_char) -> *mut c_char {
+    guard("envelope", move || {
+        let value: serde_json::Value = serde_json::from_str(&input(request)).unwrap_or_default();
+        let log = {
+            let guard = INSTANCES.lock().expect("instances");
+            guard
+                .as_ref()
+                .and_then(|instances| instances.get(&handle))
+                .and_then(|instance| Some((instance.end_log.clone()?, instance.prefix.clone())))
+        };
+        if let Some((path, prefix)) = log
+            && let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+        {
+            use std::io::Write;
+            let _ = writeln!(file, "{hook} {prefix}");
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as u64);
+        // The file is written only by the replies that name it.
+        let video = || {
+            let name = format!("{hook}.mp4");
+            let dir = std::path::Path::new(value["artifacts_dir"].as_str().unwrap_or_default());
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(dir.join(&name), b"not really a video");
+            serde_json::json!({
+                "title": "Video", "kind": "video", "path": name, "started_at_unix_ms": now,
+            })
+        };
+        match std::env::var("BDDKIT_ECHO_FIXTURE_HOOK")
+            .unwrap_or_default()
+            .as_str()
+        {
+            "url" => {
+                serde_json::json!({"ok": true, "secrets": ["hook-url-secret"], "diagnostics": [
+                    {"title": "Video", "kind": "video", "started_at_unix_ms": now,
+                     "url": "https://media.example.test/v.mp4?token=hook-url-secret"},
+                ]})
+            }
+            "refuse" => serde_json::json!({"ok": false,
+                "error": "the echo hook refused with hook-error-secret",
+                "secrets": ["hook-error-secret"], "diagnostics": [video()]}),
+            "mixed" => serde_json::json!({"ok": true, "diagnostics": [
+                {"title": "Notes", "kind": "text", "content": "not a file"},
+                {"title": "Ftp", "kind": "video", "url": "ftp://media.example.test/v.mp4"},
+                video(),
+            ]}),
+            "video" => serde_json::json!({"ok": true, "diagnostics": [video()]}),
+            "malformed" => {
+                return r#"{"secrets":["hook-malformed-secret"],"diagnostics":"nope"}"#.to_string();
+            }
+            _ => serde_json::json!({"ok": true}),
+        }
+        .to_string()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bddkit_scenario_end(handle: u64, request: *const c_char) -> *mut c_char {
+    end_hook("scenario_end", handle, request)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bddkit_file_end(handle: u64, request: *const c_char) -> *mut c_char {
+    end_hook("file_end", handle, request)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn bddkit_drop_instance(handle: u64) -> *mut c_char {
     guard("envelope", move || {
-        let mut guard = INSTANCES.lock().expect("instances");
-        if let Some(instance) = guard.get_or_insert_with(HashMap::new).remove(&handle)
-            && let Some(path) = instance.drop_log
+        // The wait comes first and holds no lock: the instance stays live
+        // meanwhile, as a slow plugin's would.
+        let (delay, log) = INSTANCES
+            .lock()
+            .expect("instances")
+            .as_ref()
+            .and_then(|instances| instances.get(&handle))
+            .map_or((0, None), |instance| {
+                (
+                    instance.drop_delay_ms,
+                    instance
+                        .end_log
+                        .clone()
+                        .map(|path| (path, instance.prefix.clone())),
+                )
+            });
+        // After the hooks in the same log, so a test sees the order.
+        if let Some((path, prefix)) = log
+            && let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
         {
-            let _ = std::fs::write(path, "dropped");
+            use std::io::Write;
+            let _ = writeln!(file, "drop {prefix}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+        let mut guard = INSTANCES.lock().expect("instances");
+        if let Some(instance) = guard.get_or_insert_with(HashMap::new).remove(&handle) {
+            if let Some(path) = instance.drop_log {
+                let _ = std::fs::write(path, "dropped");
+            }
         }
         r#"{"ok":true}"#.to_string()
     })

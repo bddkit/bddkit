@@ -154,14 +154,12 @@ pub(super) struct Started<'a> {
 }
 
 impl Started<'_> {
-    pub(super) fn payload(&self) -> serde_json::Value {
+    pub(super) fn payload(&self, started_unix_ms: u64) -> serde_json::Value {
         serde_json::json!({
             "schema": 1,
             "bddkit": env!("CARGO_PKG_VERSION"),
             "run_id": self.run_id,
-            "started_at_unix_ms": std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(0)),
+            "started_at_unix_ms": started_unix_ms,
             "artifacts_dir": self.artifacts_dir,
             "config": feature::display_path(self.config_path),
             "config_source": self.source,
