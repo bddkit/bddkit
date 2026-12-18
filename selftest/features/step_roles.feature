@@ -18,5 +18,6 @@ Feature: the stream says what a step is and how often it was polled
     And the command output does not contain "variable|"
 
   Scenario: steps list says which built-ins are utility
-    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} steps list --no-config --json | jq -r '.[] | select(.utility) | .template' | grep -c ."
-    Then the command output contains "18"
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} steps list --no-config --json | jq -r -f selftest/fixtures/utility/steps.jq | tr '\n' '|'"
+    Then the command output contains "I true|"
+    And the command output contains "variable false|"
