@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1](https://github.com/bddkit/bddkit/compare/v0.7.0...v0.7.1) - 2026-12-18
+
+### Added
+
+- *(plugin)* optional utility on a step spec, ABI 7 ([#377](https://github.com/bddkit/bddkit/pull/377))
+- *(steps)* mark utility steps and report them in step_started
+
+### Fixed
+
+- *(config)* make ${APP_ENV} in the config the selected environment
+
+### Other
+
+- *(skill)* utility steps and the comment and section rules, current positioning ([#378](https://github.com/bddkit/bddkit/pull/378))
+- describe utility steps and the utility field of step_started
+
 ## [0.7.0](https://github.com/bddkit/bddkit/compare/v0.6.5...v0.7.0) - 2026-12-15
 
 ### Added
