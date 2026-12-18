@@ -55,6 +55,7 @@ impl Project {
             .env("BDDKIT_DIR", self.0.join("no-plugins"))
             .env_remove("BDDKIT_PATHS")
             .env_remove("BDDKIT_MACRO_PATHS")
+            .env_remove("APP_ENV")
             .envs(envs.iter().copied())
             .current_dir(&self.0)
             .output()
@@ -232,4 +233,31 @@ fn the_config_dir_variable_is_absolute_and_beats_the_environment() {
         assert!(PathBuf::from(&file).is_absolute(), "{file}");
         assert!(file.contains("/module/features/"), "{file}");
     }
+}
+
+/// `${APP_ENV}` is the environment whose layers were read (#361): the flag
+/// over the process, the process over the `dev` default.
+#[test]
+fn the_app_env_variable_names_the_environment_that_was_selected() {
+    let p = Project::new("appenv", "paths: ['${APP_ENV}']\nresources: {}\n");
+    for name in ["dev", "sand", "stage"] {
+        let dir = p.0.join("module").join(name);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(dir.join(format!("{name}.feature")), FEATURE).expect("write");
+    }
+    let only = |args: &[&str], envs: &[(&str, &str)], name: &str| {
+        let files = p.listed(args, envs);
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(
+            files[0].ends_with(&format!("{name}/{name}.feature")),
+            "{files:?}"
+        );
+    };
+    only(&[], &[], "dev");
+    only(&["--env", "sand"], &[], "sand");
+    only(&[], &[("APP_ENV", "stage")], "stage");
+    only(&["--env", "sand"], &[("APP_ENV", "stage")], "sand");
+    std::fs::write(p.0.join("module/.env"), "APP_ENV=stage\n").expect("write");
+    only(&["--env", "sand"], &[], "sand");
+    only(&[], &[], "stage");
 }

@@ -131,3 +131,24 @@ fn other_config_errors_do_not_get_the_migration_hint() {
         assert!(!error.contains(FORMAT_HINT), "{name}: {error}");
     }
 }
+
+// `${APP_ENV}` in the config is the environment whose layers were read (#361).
+
+fn paths_of(dir: &Path, env: &EnvArgs) -> String {
+    let yaml = "paths: [\"${APP_ENV}\"]\nresources: {}\n";
+    let cfg = load_str(yaml, dir, env).expect("loads");
+    cfg.paths[0].to_str().expect("UTF-8").to_string()
+}
+
+#[test]
+fn app_env_in_the_config_follows_the_env_flag_when_nothing_else_sets_it() {
+    let dir = unique_dir("app_env_flag_only");
+    assert!(paths_of(&dir, &app_env("sand")).ends_with("sand"));
+}
+
+#[test]
+fn app_env_in_the_config_is_not_replaced_by_a_dot_env_value() {
+    let dir = unique_dir("app_env_dotenv_loses");
+    std::fs::write(dir.join(".env"), "APP_ENV=dev\n").expect("write .env");
+    assert!(paths_of(&dir, &app_env("sand")).ends_with("sand"));
+}

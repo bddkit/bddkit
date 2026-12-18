@@ -6,7 +6,7 @@ fn expand(src: &str, pairs: &[(&str, &str)]) -> Result<String> {
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-    expand_env(src, &map, None)
+    expand_env(src, &map, None, None)
 }
 
 #[test]
