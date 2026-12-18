@@ -1,11 +1,11 @@
 ---
 name: bddkit
-description: Use when writing, running, fixing or reading the results of bddkit acceptance tests — Gherkin .feature files run by the bddkit binary against an HTTP API and the databases and services behind it, configured by a bddkit.yaml.
+description: Use when writing, running, fixing or reading the results of bddkit acceptance tests — Gherkin .feature files run by the bddkit binary against browsers, apps, APIs and the systems behind them, configured by a bddkit.yaml.
 ---
 
 # bddkit
 
-Runs Gherkin `.feature` files against an HTTP API and plugin-served groups, PostgreSQL/MySQL/MariaDB (`db`) among them; `bddkit plugin install` installs the plugins a config needs. A suite is `bddkit.yaml` plus features; `${VAR}` comes from the environment or a `.env.local` beside the config:
+Runs Gherkin `.feature` files against an HTTP API (built in) and plugin-served groups (databases, browsers, mobile apps, shells, object storage); `bddkit plugin install` installs the plugins a config needs. A suite is `bddkit.yaml` plus features; `${VAR}` comes from the environment or a `.env.local` beside the config:
 
 ```yaml
 paths: [features/]   # relative to this file's folder
@@ -27,6 +27,9 @@ A git worktree lacks the git-ignored `*.local` `.env` layers. Pass `--env-local-
 - Each `<<unique()>>` is a new token `u<run_id><n>`; `email`/`slug`/`url` are the same token, so write `user-<<unique()>>@example.com`. Reuse one through `set variable`.
 - Variables live per file, request state per scenario. Files run in parallel: unique data or `@serial(<name>)`.
 - `@variableType(int|float|string|bool|array|object|null)`; there is no `number`, and `doctor` does not check matchers.
+- Comments: a `#` block directly above a step is that step's comment. A `#` block followed by a blank line is a section: its first line is the title, the rest its note, and it groups the steps below it until the next section. Put a step's note right above it with no blank line, or a viewer shows it as a section.
+- A commented line that starts with a step keyword and matches a loaded step is a disabled step: it never runs. A block directly above it is the reason. Full rules: `docs/steps.md`, "Comments, disabled steps and sections".
+- Utility steps prepare or wait and assert nothing about the behaviour under test (`I sleep`, `set variable`, `extract … as …`, `Show …`); `bddkit steps list --json` marks them `utility`. A viewer may fold them away, so never put an assertion in one, and keep the checked behaviour in non-utility steps.
 - Never weaken an assertion to go green.
 
 ## Check and run
