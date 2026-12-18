@@ -432,7 +432,12 @@ pub fn load_str(raw: &str, config_dir: &Path, env: &EnvArgs) -> Result<Config> {
     let app_env = app_env_in(config_dir, env.app_env.as_deref())?;
     let layers = load_env_layers(config_dir, &app_env, env.local_from.as_deref())?;
     let config_dir_var = config_dir_value(config_dir);
-    let expanded = expand_env(raw, &layers.values, config_dir_var.as_deref())?;
+    let expanded = expand_env(
+        raw,
+        &layers.values,
+        config_dir_var.as_deref(),
+        Some(&app_env),
+    )?;
     // Before the typed parse, whose errors can quote a value: a secret the
     // document holds is recorded the moment it is known.
     // A syntax error names a position and quotes nothing; a type error
@@ -443,12 +448,13 @@ pub fn load_str(raw: &str, config_dir: &Path, env: &EnvArgs) -> Result<Config> {
     let mut cfg: Config = serde_yaml_ng::from_str(&expanded).context("failed to parse config")?;
     cfg.resolve_options()?;
     cfg.resolve_paths(config_dir);
-    cfg.app_env = app_env;
     cfg.env_layers = layers.read;
     cfg.environment = Environment {
         layers: layers.values,
         config_dir: config_dir_var,
+        app_env: Some(app_env.clone()),
     };
+    cfg.app_env = app_env;
     Ok(cfg)
 }
 
@@ -503,7 +509,7 @@ mod tests {
     }
 
     fn parse_with_env(src: &str, env_map: &BTreeMap<String, String>) -> Result<Config> {
-        let expanded = expand_env(src, env_map, None)?;
+        let expanded = expand_env(src, env_map, None, None)?;
         let mut cfg: Config = serde_yaml_ng::from_str(&expanded)?;
         cfg.resolve_options()?;
         Ok(cfg)

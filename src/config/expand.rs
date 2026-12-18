@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const CONFIG_DIR_VAR: &str = "BDDKIT_CONFIG_DIR";
+const APP_ENV_VAR: &str = "APP_ENV";
 
 /// The value of `${BDDKIT_CONFIG_DIR}`: the config's folder, absolute (a
 /// relative one would be useless to a command that runs elsewhere). Forward
@@ -34,9 +35,15 @@ fn lookup(
     name: &str,
     env_map: &BTreeMap<String, String>,
     config_dir: Option<&str>,
+    app_env: Option<&str>,
 ) -> Option<String> {
     if name == CONFIG_DIR_VAR {
         return config_dir.map(str::to_string);
+    }
+    if name == APP_ENV_VAR
+        && let Some(app_env) = app_env
+    {
+        return Some(app_env.to_string());
     }
     std::env::var(name)
         .ok()
@@ -48,12 +55,20 @@ fn lookup(
 pub struct Environment {
     pub(super) layers: BTreeMap<String, String>,
     pub(super) config_dir: Option<String>,
+    /// The resolved environment, the one whose layers were read.
+    pub(super) app_env: Option<String>,
 }
 
 impl Environment {
     /// The value of `name`; an empty one counts as unset.
     pub fn get(&self, name: &str) -> Option<String> {
-        lookup(name, &self.layers, self.config_dir.as_deref()).filter(|value| !value.is_empty())
+        lookup(
+            name,
+            &self.layers,
+            self.config_dir.as_deref(),
+            self.app_env.as_deref(),
+        )
+        .filter(|value| !value.is_empty())
     }
 }
 
@@ -70,8 +85,10 @@ impl std::fmt::Debug for Environment {
 /// (error with message msg, symmetric to `-`), `${VAR:+alt}`/`${VAR+alt}`
 /// (alt if set, symmetric to `-`), `$$` as a literal `$`. Value lookup: the
 /// process's real environment variable, then `env_map` (the `.env` layers) —
-/// the real one always wins. `BDDKIT_CONFIG_DIR` is the one exception: it is
-/// `config_dir` and nothing a user sets can replace it.
+/// the real one always wins. Two names are exceptions: `BDDKIT_CONFIG_DIR` is
+/// `config_dir` and `APP_ENV` is `app_env` (the environment whose layers were
+/// read, the `dev` default included), and nothing a user sets can replace
+/// either. `app_env` is `None` only where no environment was resolved (tests).
 ///
 /// ponytail: `arg` (the default/alt/msg text) is taken as-is, without
 /// recursively expanding `${...}` inside it (docker compose can do this,
@@ -81,12 +98,13 @@ pub(super) fn expand_env(
     src: &str,
     env_map: &BTreeMap<String, String>,
     config_dir: Option<&str>,
+    app_env: Option<&str>,
 ) -> Result<String> {
     let re = crate::constant::regex(
         r"\$\$|\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<op>:-|-|:\?|\?|:\+|\+)(?P<arg>[^}]*))?\}|\$(?P<bare>[A-Za-z_][A-Za-z0-9_]*)",
     );
 
-    let lookup = |name: &str| lookup(name, env_map, config_dir);
+    let lookup = |name: &str| lookup(name, env_map, config_dir, app_env);
 
     let mut out = String::with_capacity(src.len());
     let mut last = 0usize;
