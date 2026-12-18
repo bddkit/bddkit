@@ -14,7 +14,7 @@ use crate::macros::{MacroCatalog, MacroDef};
 use crate::options::{OptionsLayer, PollingOptionsLayer};
 use crate::polling::{AttemptError, AttemptResult};
 use crate::world::World;
-use kind::{action, assertion, negative_assertion};
+use kind::{action, assertion, negative_assertion, utility};
 use regex::Regex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,31 +62,31 @@ pub enum StepId {
 /// optional part may not hold a parameter, which is why each `I include` step
 /// is declared twice, without and with `with prefix "{prefix}"`.
 pub const BUILTIN_STEPS: &[StepDef] = &[
-    action(
+    utility(
         StepId::ExpectEventually,
         "general",
         "I expect the next assertion to pass eventually",
         "lets the next assertion retry with the configured polling options",
     ),
-    action(
+    utility(
         StepId::ExpectWithinEvery,
         "general",
         r"I expect the next assertion to pass within {seconds:uint} seconds, checking every {milliseconds:uint} milliseconds",
         "lets the next assertion retry for this long, at this interval",
     ),
-    action(
+    utility(
         StepId::ExpectWithin,
         "general",
         r"I expect the next assertion to pass within {seconds:uint} seconds",
         "lets the next assertion retry for this long, at the configured interval",
     ),
-    action(
+    utility(
         StepId::SetVariableGlobal,
         "vars",
         r#"set variable "{name}" to "{value}" global"#,
         "sets a variable every scenario of this feature file can read",
     ),
-    action(
+    utility(
         StepId::SetVariable,
         "vars",
         r#"set variable "{name}" to "{value}""#,
@@ -183,79 +183,79 @@ pub const BUILTIN_STEPS: &[StepDef] = &[
         "asserts a JSON path of a variable's text selects at most this many elements",
         OptionsSource::Global,
     ),
-    action(
+    utility(
         StepId::ExtractJsonFromVariableGlobal,
         "vars",
         r#"extract "{path}" from variable "{variable}" as JSON as "{name}" global"#,
         "reads a JSON path of a variable's text into a variable the whole file can see",
     ),
-    action(
+    utility(
         StepId::ExtractJsonFromVariable,
         "vars",
         r#"extract "{path}" from variable "{variable}" as JSON as "{name}""#,
         "reads a JSON path of a variable's text into a variable",
     ),
-    action(
+    utility(
         StepId::ExtractRegexFromVariableGlobal,
         "vars",
         r#"extract "{pattern}" from variable "{variable}" as "{name}" global"#,
         "reads the first capture group of a regex over a variable's text into a variable the whole file can see",
     ),
-    action(
+    utility(
         StepId::ExtractRegexFromVariable,
         "vars",
         r#"extract "{pattern}" from variable "{variable}" as "{name}""#,
         "reads the first capture group of a regex over a variable's text into a variable",
     ),
-    action(
+    utility(
         StepId::EncryptWithAes,
         "vars",
         r#"I encrypt "{value}" with AES using key "{key:secret}" as "{name}""#,
         "encrypts a value with an AES key and stores the result in a variable",
     ),
-    action(
+    utility(
         StepId::DebugOn,
         "debug",
         "I am in debug mode",
         "prints the generated SQL, its binds and plugin exchanges to stderr",
     ),
-    action(
+    utility(
         StepId::DebugOff,
         "debug",
         "I am not in debug mode",
         "stops the debug output turned on earlier in the scenario",
     ),
-    action(
+    utility(
         StepId::EvidenceOn,
         "debug",
         "I am collecting evidence",
         "marks the steps that follow, until the scenario ends, for --evidence=marked",
     ),
-    action(
+    utility(
         StepId::EvidenceOff,
         "debug",
         "I am not collecting evidence",
         "ends the mark set earlier in the scenario",
     ),
-    action(
+    utility(
         StepId::Sleep,
         "general",
         r"I sleep {seconds:uint} seconds",
         "pauses the scenario — a last resort, an eventual assertion is usually what you want",
     ),
-    action(
+    utility(
         StepId::ShowAllVariables,
         "debug",
         "Show all variables",
         "prints every variable in scope to stderr",
     ),
-    action(
+    utility(
         StepId::ShowVariable,
         "debug",
         r#"Show "{name}" variable"#,
         "prints one variable to stderr, failing if it is not set",
     ),
-    action(
+    utility(
         StepId::PrintTable,
         "debug",
         "Print table:",

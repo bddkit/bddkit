@@ -52,6 +52,8 @@ pub struct StepRow {
     pub kind: &'static str,
     /// An assertion that passes when something is absent or does not match.
     pub negative: bool,
+    /// The step prepares or waits; a viewer may fold it away.
+    pub utility: bool,
     /// The variables a plugin step declares it leaves behind, as written
     /// (`{name}` stays unfilled). `null` when the step declares no effects at
     /// all, and for every builtin (their writers are host code); `[]` when it
@@ -79,6 +81,7 @@ impl StepRow {
             pattern,
             kind,
             negative,
+            utility: false,
             sets_vars,
             description,
         }
@@ -92,15 +95,18 @@ pub fn builtin_rows(overlay: &BTreeMap<String, String>) -> Vec<StepRow> {
         .iter()
         .zip(crate::steps::COMPILED_BUILTINS.iter())
         .map(|(def, compiled)| {
-            StepRow::new(
-                def.group.to_string(),
-                compiled.template.clone(),
-                // The regex that actually runs, as the field's doc says.
-                compiled.regex.as_str().to_string(),
-                def.kind,
-                None,
-                Some(describe(&format!("{:?}", def.id), def.description, overlay).to_string()),
-            )
+            StepRow {
+                utility: def.utility,
+                ..StepRow::new(
+                    def.group.to_string(),
+                    compiled.template.clone(),
+                    // The regex that actually runs, as the field's doc says.
+                    compiled.regex.as_str().to_string(),
+                    def.kind,
+                    None,
+                    Some(describe(&format!("{:?}", def.id), def.description, overlay).to_string()),
+                )
+            }
         })
         .collect()
 }
@@ -139,6 +145,7 @@ pub fn plugin_rows(
             pattern,
             kind: "action",
             negative: false,
+            utility: false,
             sets_vars: None,
         });
     }
