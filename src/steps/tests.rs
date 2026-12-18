@@ -73,8 +73,15 @@ fn a_typed_position_accepts_a_whole_placeholder() {
 #[test]
 fn a_plugin_step_carries_no_parameter_types() {
     let mut reg = Registry::new().expect("registry");
-    reg.add_plugin_step(0, 1, r#"^I upload file "([^"]*)"$"#, StepKind::Action, &[])
-        .expect("valid pattern");
+    reg.add_plugin_step(
+        0,
+        1,
+        r#"^I upload file "([^"]*)"$"#,
+        StepKind::Action,
+        false,
+        &[],
+    )
+    .expect("valid pattern");
     let (_, _, params) = reg
         .find_with_params(r#"I upload file "a""#)
         .unwrap()
@@ -93,6 +100,7 @@ fn expression_registry(expressions: &[&str]) -> Result<Registry, String> {
                 index,
                 crate::plugin::Declared::Expression(compiled),
                 StepKind::Action,
+                false,
             )
         })
         .collect();
@@ -132,6 +140,7 @@ fn a_plugin_secret_group_is_hidden_like_a_secret_parameter() {
         1,
         r#"^I sign in as "([^"]*)" with "([^"]*)"$"#,
         StepKind::Action,
+        false,
         &[2],
     )
     .expect("valid pattern");
@@ -166,6 +175,7 @@ fn nested_plugin_secret_groups_are_masked_once_and_do_not_panic() {
         1,
         r#"^I use "((\w+):(\w+))"$"#,
         StepKind::Action,
+        false,
         &[1, 2],
     )
     .expect("valid pattern");
@@ -187,6 +197,7 @@ fn a_plugin_step_is_found_like_any_other() {
         1,
         r#"^I upload file "([^"]*)" to "([^"]*)"$"#,
         StepKind::Action,
+        false,
         &[],
     )
     .expect("valid pattern");
@@ -199,7 +210,8 @@ fn a_plugin_step_is_found_like_any_other() {
         StepTarget::Plugin {
             lib: 0,
             step: 1,
-            kind: StepKind::Action
+            kind: StepKind::Action,
+            utility: false
         }
     );
     assert_eq!(caps, vec!["report.pdf".to_string(), "backups".to_string()]);
@@ -209,7 +221,14 @@ fn a_plugin_step_is_found_like_any_other() {
 fn an_invalid_plugin_pattern_is_rejected_at_registration() {
     let mut reg = Registry::new().expect("registry");
     let error = reg
-        .add_plugin_step(0, 0, "^I upload file \"([^\"]*$", StepKind::Action, &[])
+        .add_plugin_step(
+            0,
+            0,
+            "^I upload file \"([^\"]*$",
+            StepKind::Action,
+            false,
+            &[],
+        )
         .expect_err("unbalanced group");
     assert!(error.contains("plugin"), "{error}");
 }
@@ -220,7 +239,7 @@ fn a_plugin_pattern_colliding_with_a_builtin_is_an_ambiguity_error() {
     // every match, and validate::check runs `find` over every selected step
     // before the first request.
     let mut reg = Registry::new().expect("registry");
-    reg.add_plugin_step(0, 0, r"^I sleep (\d+) seconds$", ASSERTION, &[])
+    reg.add_plugin_step(0, 0, r"^I sleep (\d+) seconds$", ASSERTION, false, &[])
         .expect("valid pattern");
     let error = reg
         .find("I sleep 2 seconds")
@@ -353,6 +372,7 @@ fn a_macro_body_may_call_a_plugin_step() {
                 secret_groups: Vec::new(),
             },
             StepKind::Action,
+            false,
         )],
         &[],
         None,
@@ -411,9 +431,9 @@ fn an_unknown_step_suggests_the_closest_templates() {
 #[test]
 fn tied_plugin_templates_are_all_suggested() {
     let mut reg = Registry::new().unwrap();
-    reg.add_plugin_step(0, 0, r"^the echo counter is (\d+)$", ASSERTION, &[])
+    reg.add_plugin_step(0, 0, r"^the echo counter is (\d+)$", ASSERTION, false, &[])
         .unwrap();
-    reg.add_plugin_step(0, 1, r"^the echo counter was (\d+)$", ASSERTION, &[])
+    reg.add_plugin_step(0, 1, r"^the echo counter was (\d+)$", ASSERTION, false, &[])
         .unwrap();
     assert_eq!(
         reg.unknown_step_detail("the echo counter be 3"),

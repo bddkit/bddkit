@@ -77,6 +77,8 @@ fn steps_list_shows_a_plugins_negative_step() {
     for row in &rows {
         let marked = row["template"] == "the echo should not be heard";
         assert_eq!(row["negative"], marked, "{row}");
+        // Only the fixture's one declared utility step is marked.
+        assert_eq!(row["utility"], row["template"] == "I echo a pause", "{row}");
     }
 }
 

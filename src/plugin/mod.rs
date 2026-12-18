@@ -276,8 +276,8 @@ impl Plugins {
         self.libs.get(lib)?.steps.get(step)
     }
 
-    /// `(lib index, step index, declaration, kind)` for registry loading.
-    pub fn steps(&self) -> Vec<(usize, usize, Declared, StepKind)> {
+    /// `(lib index, step index, declaration, kind, utility)` for registry loading.
+    pub fn steps(&self) -> Vec<(usize, usize, Declared, StepKind, bool)> {
         let mut out = Vec::new();
         for (lib_index, lib) in self.libs.iter().enumerate() {
             for (step_index, step) in lib.steps.iter().enumerate() {
@@ -288,7 +288,7 @@ impl Plugins {
                         secret_groups: step.secret_groups.clone(),
                     },
                 };
-                out.push((lib_index, step_index, declared, step.into()));
+                out.push((lib_index, step_index, declared, step.into(), step.utility));
             }
         }
         out
@@ -312,6 +312,7 @@ impl Plugins {
                         template,
                         pattern,
                         step.into(),
+                        step.utility,
                         step.declared_sets_vars(),
                         step.description.clone(),
                     )
@@ -1120,7 +1121,7 @@ pub(crate) mod tests {
             &Options::default(),
         )
         .expect("loads");
-        assert_eq!(plugins.step_count(), 30);
+        assert_eq!(plugins.step_count(), 31);
         assert_eq!(plugins.group_of_step(0, 0), "echo");
     }
 

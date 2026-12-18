@@ -300,6 +300,8 @@ pub enum StepTarget {
         lib: usize,
         step: usize,
         kind: StepKind,
+        /// The spec's `utility`; see `StepTarget::is_utility`.
+        utility: bool,
     },
 }
 
@@ -405,7 +407,7 @@ impl Registry {
     /// time, macro bodies included.
     pub fn with_macros_and_plugins(
         catalog: MacroCatalog,
-        plugin_steps: &[(usize, usize, crate::plugin::Declared, StepKind)],
+        plugin_steps: &[(usize, usize, crate::plugin::Declared, StepKind, bool)],
         plugin_groups: &[String],
         plugins: Option<std::sync::Arc<crate::plugin::Plugins>>,
     ) -> Result<Self, String> {
@@ -429,17 +431,18 @@ impl Registry {
             plugins,
         };
         let mut expressions = Vec::new();
-        for (lib, step, declared, kind) in plugin_steps {
+        for (lib, step, declared, kind, utility) in plugin_steps {
             match declared {
                 crate::plugin::Declared::Pattern {
                     text,
                     secret_groups,
-                } => registry.add_plugin_step(*lib, *step, text, *kind, secret_groups)?,
+                } => registry.add_plugin_step(*lib, *step, text, *kind, *utility, secret_groups)?,
                 crate::plugin::Declared::Expression(compiled) => {
                     let target = StepTarget::Plugin {
                         lib: *lib,
                         step: *step,
                         kind: *kind,
+                        utility: *utility,
                     };
                     registry.entries.push(Entry::compiled(target, compiled));
                     expressions.push(compiled);
@@ -613,12 +616,18 @@ impl Registry {
         step: usize,
         pattern: &str,
         kind: StepKind,
+        utility: bool,
         secret_groups: &[usize],
     ) -> Result<(), String> {
         let re = Regex::new(pattern)
             .map_err(|e| format!("invalid plugin step pattern {pattern:?}: {e}"))?;
         self.entries.push(Entry {
-            target: StepTarget::Plugin { lib, step, kind },
+            target: StepTarget::Plugin {
+                lib,
+                step,
+                kind,
+                utility,
+            },
             template: help::template(pattern),
             regex: re,
             params: expression::plugin_params(secret_groups),
