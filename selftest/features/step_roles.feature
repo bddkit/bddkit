@@ -9,3 +9,14 @@ Feature: the stream says what a step is and how often it was polled
     Then the command exit code is 1
     When I run the command "jq -r -f selftest/fixtures/polling/roles.jq selftest/out/events.ndjson | tr '\n' '|'"
     Then the command output contains "0 action|1 action utility|2 assertion|2 within true|"
+
+  Scenario: a utility step is marked and a business step is not
+    When I run the command "rm -rf selftest/out && mkdir -p selftest/out && ${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/utility/bddkit.yaml --events selftest/out/events.ndjson"
+    Then the command exit code is 0
+    When I run the command "jq -r -f selftest/fixtures/utility/utility.jq selftest/out/events.ndjson | tr '\n' '|'"
+    Then the command output contains "set|I|"
+    And the command output does not contain "variable|"
+
+  Scenario: steps list says which built-ins are utility
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} steps list --no-config --json | jq -r '.[] | select(.utility) | .template' | grep -c ."
+    Then the command output contains "18"
