@@ -68,6 +68,7 @@ impl StepRow {
         template: String,
         pattern: String,
         kind: StepKind,
+        utility: bool,
         sets_vars: Option<Vec<String>>,
         description: Option<String>,
     ) -> Self {
@@ -81,7 +82,7 @@ impl StepRow {
             pattern,
             kind,
             negative,
-            utility: false,
+            utility,
             sets_vars,
             description,
         }
@@ -95,18 +96,16 @@ pub fn builtin_rows(overlay: &BTreeMap<String, String>) -> Vec<StepRow> {
         .iter()
         .zip(crate::steps::COMPILED_BUILTINS.iter())
         .map(|(def, compiled)| {
-            StepRow {
-                utility: def.utility,
-                ..StepRow::new(
-                    def.group.to_string(),
-                    compiled.template.clone(),
-                    // The regex that actually runs, as the field's doc says.
-                    compiled.regex.as_str().to_string(),
-                    def.kind,
-                    None,
-                    Some(describe(&format!("{:?}", def.id), def.description, overlay).to_string()),
-                )
-            }
+            StepRow::new(
+                def.group.to_string(),
+                compiled.template.clone(),
+                // The regex that actually runs, as the field's doc says.
+                compiled.regex.as_str().to_string(),
+                def.kind,
+                def.utility,
+                None,
+                Some(describe(&format!("{:?}", def.id), def.description, overlay).to_string()),
+            )
         })
         .collect()
 }

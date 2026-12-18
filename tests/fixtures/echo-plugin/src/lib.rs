@@ -71,7 +71,7 @@ pub extern "C" fn bddkit_abi_version() -> u32 {
     std::env::var("BDDKIT_ECHO_FIXTURE_ABI")
         .ok()
         .and_then(|abi| abi.parse().ok())
-        .unwrap_or(6)
+        .unwrap_or(7)
 }
 
 #[unsafe(no_mangle)]
@@ -192,7 +192,9 @@ pub extern "C" fn bddkit_list_steps() -> *mut c_char {
             { "pattern": r#"^I echo the source directory as "(?P<mode>[^"]*)"$"#, "group": "echo", "kind": "action",
               "description": "publishes the request's source_dir as echo_source_dir; its validate_step refuses it, quoting source_dir, for the mode refuse" },
             { "pattern": r#"^the echo should not be heard$"#, "group": "echo", "kind": "assertion", "negative": true,
-              "description": "passes; a negative assertion" }
+              "description": "passes; a negative assertion" },
+            { "pattern": r#"^I echo a pause$"#, "group": "echo", "kind": "action", "utility": true,
+              "description": "passes; a utility step" }
         ])
         .to_string()
     })
@@ -527,6 +529,8 @@ pub extern "C" fn bddkit_dispatch(
                 "vars": {"echo_source_dir": value["source_dir"]},
             })
             .to_string(),
+            // `I echo a pause`.
+            30 => r#"{"status":"passed"}"#.to_string(),
             other => {
                 serde_json::json!({"status": "fatal", "error": format!("unknown step {other}")})
                     .to_string()

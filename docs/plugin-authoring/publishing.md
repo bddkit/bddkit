@@ -12,7 +12,7 @@ Each archive holds exactly one dynamic library for its target (`lib*.so`, `lib*.
 
 Attach `<asset>.sha256` beside each archive, in plain `sha256sum` output (`<hex>  <file name>`). It is checked against the download before anything is written. It comes from the same release as the archive, so it guards the download's integrity, not who built it.
 
-Attach `bddkit-plugin.json` to every release: a one-line JSON object naming the plugin ABI the library was built for (`bddkit_abi_version`) and the groups it serves, `{"abi": 6, "groups": ["s3"]}`. Without it `install` has to download the archive to find out. The host reads only `abi`; `groups` must equal the manifest's, and a plugin's own test should check that.
+Attach `bddkit-plugin.json` to every release: a one-line JSON object naming the plugin ABI the library was built for (`bddkit_abi_version`) and the groups it serves, `{"abi": 7, "groups": ["s3"]}`. Without it `install` has to download the archive to find out. The host reads only `abi`; `groups` must equal the manifest's, and a plugin's own test should check that.
 
 `bddkit-exec`'s release workflow is a working template for all of this.
 

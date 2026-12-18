@@ -151,7 +151,7 @@ fn step_started_marks_a_negative_assertion() {
 #[test]
 fn step_started_marks_a_utility_step() {
     let helper = "Feature: helper\n  Scenario: h\n    Then the echo should not be heard\n";
-    let main = "Feature: f\n  Scenario: s\n    Given set variable \"a\" to \"1\"\n    And I sleep 0 seconds\n    And I do the setup\n    And I include \"helper.feature\"\n    Then variable \"a\" should be equal to \"1\"\n    And I echo evidence\n";
+    let main = "Feature: f\n  Scenario: s\n    Given set variable \"a\" to \"1\"\n    And I sleep 0 seconds\n    And I do the setup\n    And I echo a pause\n    And I include \"helper.feature\"\n    Then variable \"a\" should be equal to \"1\"\n    And I echo evidence\n";
     let stream = stream(
         "role-utility",
         &[("f.feature", main), ("helper.feature", helper)],
@@ -169,7 +169,8 @@ fn step_started_marks_a_utility_step() {
         [
             "set variable \"a\" to \"1\"",
             "I sleep 0 seconds",
-            "I sleep 0 seconds"
+            "I sleep 0 seconds",
+            "I echo a pause"
         ]
     );
     for text in [

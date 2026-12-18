@@ -282,6 +282,7 @@ async fn run_step(
             lib,
             step: step_index,
             kind,
+            ..
         } => {
             // Arguments cross the boundary already interpolated: a plugin
             // never sees raw step text and never sees `<<variable>>`
@@ -1279,9 +1280,9 @@ mod tests {
         let steps: Vec<_> = plugins
             .steps()
             .into_iter()
-            .map(|(lib, index, declared, kind)| {
+            .map(|(lib, index, declared, kind, utility)| {
                 let forced = (force_action == Some(index)).then_some(StepKind::Action);
-                (lib, index, declared, forced.unwrap_or(kind))
+                (lib, index, declared, forced.unwrap_or(kind), utility)
             })
             .collect();
         Registry::with_macros_and_plugins(

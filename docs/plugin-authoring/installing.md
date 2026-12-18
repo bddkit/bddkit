@@ -12,9 +12,9 @@
 
 ## Only releases the host can load are installed
 
-The plugin ABI is checked at load against the range the host loads (`ABI_MIN` to `ABI_VERSION`), so a release built for an ABI outside it would be refused on every run. Each release says which ABI it targets in an asset `bddkit-plugin.json`, `{"abi": 6}` (see Publishing a plugin).
+The plugin ABI is checked at load against the range the host loads (`ABI_MIN` to `ABI_VERSION`), so a release built for an ABI outside it would be refused on every run. Each release says which ABI it targets in an asset `bddkit-plugin.json`, `{"abi": 7}` (see Publishing a plugin).
 
-`install <name>` and `install owner/repo` (when the index lists that repository) take the release listed under the highest ABI inside the host's range in the index's `abi` map (`"6": 0.2.0`). If the map has none, they refuse and name the ABIs it does list. Only newer ones mean a newer bddkit is needed (`bddkit upgrade`); only older ones mean the plugin is not updated for this bddkit yet.
+`install <name>` and `install owner/repo` (when the index lists that repository) take the release listed under the highest ABI inside the host's range in the index's `abi` map (`"7": 0.2.0`). If the map has none, they refuse and name the ABIs it does list. Only newer ones mean a newer bddkit is needed (`bddkit upgrade`); only older ones mean the plugin is not updated for this bddkit yet.
 
 Three cases read the release's `bddkit-plugin.json` and refuse a mismatch before downloading anything: an index entry with no map, an `owner/repo` the index does not list (or an index that cannot be read), and `name@version`. For the latest release of an unlisted repository, the refusal suggests pinning, `owner/repo@<version>`. A release that publishes no such asset is downloaded and checked by the library itself (`bddkit_abi_version`). On a mismatch the new files are removed, and the lock and any installed version are left as they were. An incompatible ABI bump (one that raises `ABI_MIN`) therefore means a new plugin release; a compatible one does not.
 

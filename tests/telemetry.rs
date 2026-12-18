@@ -345,7 +345,7 @@ fn a_plugin_instance_the_plugin_refuses_reports_the_resources_stage() {
     // The library loaded; only the instance was refused.
     assert_eq!(
         payload["plugin_versions"],
-        serde_json::json!({"echo": {"version": "0.1.0", "abi": 6}})
+        serde_json::json!({"echo": {"version": "0.1.0", "abi": 7}})
     );
 }
 

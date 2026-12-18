@@ -37,11 +37,12 @@ impl From<&StepSpec> for StepKind {
 
 impl StepTarget {
     /// Whether the step's definition marks it `utility`. A call has no nature
-    /// of its own, so never. Plugin steps are not marked yet.
+    /// of its own, so never. A plugin step carries its spec's mark.
     pub fn is_utility(self) -> bool {
         match self {
             Self::Builtin { id, .. } => BUILTIN_STEPS.iter().any(|d| d.id == id && d.utility),
-            Self::Macro(_) | Self::Plugin { .. } => false,
+            Self::Plugin { utility, .. } => utility,
+            Self::Macro(_) => false,
         }
     }
 

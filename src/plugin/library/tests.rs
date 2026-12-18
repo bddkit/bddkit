@@ -105,6 +105,20 @@ fn a_plugin_step_without_negative_is_not_negative() {
 }
 
 #[test]
+fn utility_is_optional_and_allowed_on_an_action_and_an_assertion() {
+    let spec = |declared: &str| -> StepSpec {
+        let mut steps: Vec<StepSpec> =
+            serde_json::from_str(&format!(r#"[{{"pattern":"^a$","group":"w",{declared}}}]"#))
+                .expect("steps parse");
+        prepare_steps("widget", &mut steps).expect("loads");
+        steps.remove(0)
+    };
+    assert!(!spec(r#""kind":"action""#).utility);
+    assert!(spec(r#""kind":"action","utility":true"#).utility);
+    assert!(spec(r#""kind":"assertion","utility":true"#).utility);
+}
+
+#[test]
 fn a_plugin_step_declares_negative() {
     // A loaded library, then `Plugins::steps`, then the registry: the
     // production path.
@@ -121,7 +135,7 @@ fn a_plugin_step_declares_negative() {
     let spec = prepared_assertion(r#""expression":"b {n}","negative":true"#);
     let compiled = spec.compiled.clone().expect("compiled");
     let declared = crate::plugin::Declared::Expression(compiled);
-    steps.push((1, 0, declared, StepKind::from(&spec)));
+    steps.push((1, 0, declared, StepKind::from(&spec), false));
     let registry = crate::steps::Registry::with_macros_and_plugins(
         crate::macros::MacroCatalog::default(),
         &steps,
@@ -211,7 +225,7 @@ fn loads_under_any_label_and_keeps_the_manifest_name() {
 #[test]
 fn lists_the_steps() {
     let lib = Library::load("echo", &fixture()).expect("loads");
-    assert_eq!(lib.steps.len(), 30);
+    assert_eq!(lib.steps.len(), 31);
     assert!(!lib.steps[0].is_assertion());
     assert!(lib.steps[1].is_assertion());
     assert_eq!(lib.steps[0].group, "echo");

@@ -48,7 +48,9 @@ use std::sync::LazyLock;
 ///
 /// 6: the optional `bddkit_scenario_end` and `bddkit_file_end`, a diagnostic's
 /// `url` and `started_at_unix_ms`, and the kind `video` (#358).
-pub const ABI_VERSION: u32 = 6;
+///
+/// 7: a step spec's `utility` (#377).
+pub const ABI_VERSION: u32 = 7;
 
 /// The oldest ABI generation this host still loads.
 pub const ABI_MIN: u32 = 3;
@@ -178,6 +180,10 @@ static EFFECT_PLACEHOLDER: LazyLock<Regex> =
     LazyLock::new(|| crate::constant::regex(r"\{([^{}]*)\}"));
 
 #[derive(Debug, Clone, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one bool per optional key of the step spec"
+)]
 pub struct StepSpec {
     /// A Rust regex. A step declares this or `expression`, exactly one of the
     /// two (`library::prepare_steps`).
@@ -193,6 +199,13 @@ pub struct StepSpec {
     /// On an action it is a load error (`library::prepare_steps`).
     #[serde(default)]
     pub negative: bool,
+    /// The step prepares or waits and says nothing about the behaviour under
+    /// test (a browser wait, a screenshot taken for evidence): the stream
+    /// marks it `utility` and a viewer may fold it away. Allowed on an action
+    /// and on an assertion; an assertion is rarely one. Optional and
+    /// defaulted, so a plugin published before the field existed still loads.
+    #[serde(default)]
+    pub utility: bool,
     /// The author's own one-line help, shown by `bddkit steps list`. Optional
     /// and defaulted, so a plugin published before the field existed still
     /// loads. The host never translates it: localizing a plugin is the
