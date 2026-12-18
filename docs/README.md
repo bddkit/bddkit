@@ -17,7 +17,7 @@ The same material, with plugin pages, is published at [bddkit.dev](https://bddki
 
 ## Writing scenarios
 
-- [steps.md](steps.md): the step vocabulary, descriptions, comments, rules, quotes in parameters
+- [steps.md](steps.md): the step vocabulary, utility steps, descriptions, comments, rules, quotes in parameters
 - [variables.md](variables.md): variables, unique test data, cleanup, debugging
 - [reuse.md](reuse.md): macros and `I include`
 - [polling.md](polling.md): eventual assertions

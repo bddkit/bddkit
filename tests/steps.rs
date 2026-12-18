@@ -137,6 +137,27 @@ fn steps_list_shows_negative() {
 }
 
 #[test]
+fn steps_list_json_shows_utility_on_every_step() {
+    let (json, code) = steps(&["steps", "list", "--json", "--no-config"]);
+    assert_eq!(code, Some(0), "{json}");
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&json).expect("valid JSON");
+    assert!(!rows.is_empty());
+    for row in &rows {
+        assert!(row["utility"].is_boolean(), "{row}");
+    }
+    let utility = |template: &str| {
+        rows.iter()
+            .find(|row| row["template"] == template)
+            .map(|row| row["utility"].clone())
+    };
+    assert_eq!(utility("I sleep <seconds> seconds"), Some(true.into()));
+    assert_eq!(
+        utility("variable \"<name>\" should be equal to \"<value>\""),
+        Some(false.into())
+    );
+}
+
+#[test]
 fn the_family_help_names_the_list_subcommand() {
     let (out, code) = steps(&["steps"]);
     assert_eq!(code, Some(0), "{out}");

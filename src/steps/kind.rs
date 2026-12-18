@@ -1,6 +1,6 @@
 //! What a built-in step is: its declaration, and whether it acts or asserts.
 
-use super::{StepId, StepTarget};
+use super::{BUILTIN_STEPS, StepId, StepTarget};
 use crate::plugin::abi::StepSpec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +36,15 @@ impl From<&StepSpec> for StepKind {
 }
 
 impl StepTarget {
+    /// Whether the step's definition marks it `utility`. A call has no nature
+    /// of its own, so never. Plugin steps are not marked yet.
+    pub fn is_utility(self) -> bool {
+        match self {
+            Self::Builtin { id, .. } => BUILTIN_STEPS.iter().any(|d| d.id == id && d.utility),
+            Self::Macro(_) | Self::Plugin { .. } => false,
+        }
+    }
+
     /// The nature of the step itself. `None` for a call, a macro or an
     /// `I include`: it has none, the steps it runs do.
     pub fn own_kind(self) -> Option<StepKind> {
@@ -67,6 +76,9 @@ pub struct StepDef {
     /// `locales/steps.<code>.yaml` carries translations of it.
     pub description: &'static str,
     pub kind: StepKind,
+    /// The step prepares or waits and says nothing about the behaviour under
+    /// test (`I sleep …`, `set variable …`): a viewer may fold it away.
+    pub utility: bool,
 }
 
 pub(super) const fn action(
@@ -81,6 +93,20 @@ pub(super) const fn action(
         expression,
         description,
         kind: StepKind::Action,
+        utility: false,
+    }
+}
+
+/// An action that only prepares or waits; see `StepDef::utility`.
+pub(super) const fn utility(
+    id: StepId,
+    group: &'static str,
+    expression: &'static str,
+    description: &'static str,
+) -> StepDef {
+    StepDef {
+        utility: true,
+        ..action(id, group, expression, description)
     }
 }
 
@@ -98,6 +124,7 @@ const fn declare_assertion(
         expression,
         description,
         kind: StepKind::Assertion { source, negative },
+        utility: false,
     }
 }
 
@@ -158,6 +185,52 @@ mod tests {
                 panic!("{text}: {target:?}");
             };
             assert_eq!(negative(kind), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_utility_steps_are_the_documented_set() {
+        let marked: Vec<StepId> = BUILTIN_STEPS
+            .iter()
+            .filter(|def| def.utility)
+            .map(|def| def.id)
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                StepId::ExpectEventually,
+                StepId::ExpectWithinEvery,
+                StepId::ExpectWithin,
+                StepId::SetVariableGlobal,
+                StepId::SetVariable,
+                StepId::ExtractJsonFromVariableGlobal,
+                StepId::ExtractJsonFromVariable,
+                StepId::ExtractRegexFromVariableGlobal,
+                StepId::ExtractRegexFromVariable,
+                StepId::EncryptWithAes,
+                StepId::DebugOn,
+                StepId::DebugOff,
+                StepId::EvidenceOn,
+                StepId::EvidenceOff,
+                StepId::Sleep,
+                StepId::ShowAllVariables,
+                StepId::ShowVariable,
+                StepId::PrintTable,
+            ]
+        );
+        assert!(
+            BUILTIN_STEPS
+                .iter()
+                .all(|def| !def.utility || def.kind == StepKind::Action)
+        );
+        let registry = Registry::new().expect("registry");
+        for (text, expected) in [
+            ("I sleep 1 seconds", true),
+            (r#"variable "a" should be equal to "1""#, false),
+            (r#"I include "x.feature""#, false),
+        ] {
+            let (target, _) = registry.find(text).expect("one match").expect("found");
+            assert_eq!(target.is_utility(), expected, "{text}");
         }
     }
 }

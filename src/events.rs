@@ -647,6 +647,9 @@ impl Trace {
             if negative {
                 fields["negative"] = true.into();
             }
+            if target.is_utility() {
+                fields["utility"] = true.into();
+            }
         }
         if let Some(index) = origin.index {
             fields["index"] = index.into();

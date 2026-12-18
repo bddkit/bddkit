@@ -149,6 +149,40 @@ fn step_started_marks_a_negative_assertion() {
 }
 
 #[test]
+fn step_started_marks_a_utility_step() {
+    let helper = "Feature: helper\n  Scenario: h\n    Then the echo should not be heard\n";
+    let main = "Feature: f\n  Scenario: s\n    Given set variable \"a\" to \"1\"\n    And I sleep 0 seconds\n    And I do the setup\n    And I include \"helper.feature\"\n    Then variable \"a\" should be equal to \"1\"\n    And I echo evidence\n";
+    let stream = stream(
+        "role-utility",
+        &[("f.feature", main), ("helper.feature", helper)],
+        Some("- step: I do the setup\n  do: [I sleep 0 seconds]\n"),
+    );
+
+    // A nested utility step is marked like any other; the call is not.
+    let utility: Vec<_> = of_type(&stream, "step_started")
+        .into_iter()
+        .filter(|e| e.get("utility") == Some(&json!(true)))
+        .map(|e| e["text"].as_str().expect("text"))
+        .collect();
+    assert_eq!(
+        utility,
+        [
+            "set variable \"a\" to \"1\"",
+            "I sleep 0 seconds",
+            "I sleep 0 seconds"
+        ]
+    );
+    for text in [
+        "I do the setup",
+        "I include \"helper.feature\"",
+        "variable \"a\" should be equal to \"1\"",
+        "I echo evidence",
+    ] {
+        assert!(step(&stream, text).0.get("utility").is_none(), "{text}");
+    }
+}
+
+#[test]
 fn step_finished_reports_attempts_and_poll_without_evidence() {
     let stream = scenario(
         "attempts",

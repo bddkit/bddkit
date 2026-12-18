@@ -25,7 +25,13 @@ general:
 
 A negative assertion, one that passes when something is absent or does not match, is followed by `[assertion, negative]`; `status should be 404` is not one, since it checks a value.
 
-`--json` emits the same listing machine-readably, with the raw pattern included and `negative` on every step. `[--config <path>]` also loads that suite's plugins, so their steps appear under their own groups. The config is resolved the same way as `run`'s, including the `bddkit.yaml`/`bddkit.yml` default, so inside a suite directory this shows that suite's steps with no flag at all. `--no-config` skips that and always answers with builtins only, which also sidesteps a broken default config. Descriptions follow `--lang`, else `$BDDKIT_LANG`, else English; `ru` and `lv` ship with the binary, and an untranslated step falls back to English rather than to a blank line.
+`--json` emits the same listing machine-readably, with the raw pattern included, and `negative` and `utility` on every step. `[--config <path>]` also loads that suite's plugins, so their steps appear under their own groups. The config is resolved the same way as `run`'s, including the `bddkit.yaml`/`bddkit.yml` default, so inside a suite directory this shows that suite's steps with no flag at all. `--no-config` skips that and always answers with builtins only, which also sidesteps a broken default config. Descriptions follow `--lang`, else `$BDDKIT_LANG`, else English; `ru` and `lv` ship with the binary, and an untranslated step falls back to English rather than to a blank line.
+
+## Utility steps
+
+A utility step prepares or waits and says nothing about the behaviour under test. `step_started` carries `utility: true` for it; a viewer may fold it away, but never a failure.
+
+The built-in utility steps are `I sleep …`, `I expect the next assertion to pass …` (the assertion after it stays visible), `set variable …`, `extract … as …`, `I encrypt … with AES …`, `I am (not) in debug mode`, `I am (not) collecting evidence`, `Show …` and `Print table:`. Variable assertions, `I include` and macro calls are not; a utility step inside a call is marked like any other.
 
 ## Describing a scenario
 
