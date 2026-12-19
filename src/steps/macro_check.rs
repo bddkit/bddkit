@@ -1,29 +1,86 @@
 //! The static check of the macro catalog, run while the registry is built:
-//! conflicts, every body step, cycles and nesting depth.
+//! conflicts, every body step, and the call graph (cycles and nesting depth)
+//! walked from each macro.
 
-use super::{BUILTIN_STEPS, COMPILED_BUILTINS, Registry, StepTarget, expression};
+use super::{BUILTIN_STEPS, COMPILED_BUILTINS, Registry, StepId, StepTarget, expression};
 use crate::macros::{MacroDef, MacroStep};
+use crate::validate::call_graph::{Chain, Node, is_include};
+use std::path::Path;
 
 impl Registry {
     pub(super) fn validate_macros(&self) -> Result<(), String> {
         self.macro_conflicts()?;
-        let graph = self.macro_graph()?;
-        let mut visited = vec![false; self.macros.len()];
-        let mut visiting = vec![false; self.macros.len()];
-        let mut path = Vec::new();
-        for index in 0..self.macros.len() {
-            self.visit(index, &graph, &mut visited, &mut visiting, &mut path)?;
-        }
-        let mut depths = vec![None; self.macros.len()];
-        for index in 0..self.macros.len() {
-            if macro_depth(index, &graph, &mut depths) > 16 {
-                return Err(format!(
-                    "macro nesting exceeds 16 starting from step {:?}",
-                    self.macros[index].step
-                ));
-            }
+        self.check_macro_bodies()?;
+        for (index, definition) in self.macros.iter().enumerate() {
+            self.walk_macro(index, &mut Chain::default(), macro_site(definition))?;
         }
         Ok(())
+    }
+
+    /// One macro call in the static call graph: opens its hop, then follows
+    /// every call in its body, a macro by the registry and an `I include` by
+    /// its literal path relative to the macro's own file, as the runner does.
+    /// The same walk serves the registry build (each macro as a root) and an
+    /// include body that calls a macro, so a cycle or a nesting over
+    /// `MAX_DEPTH` through any mix of the two is found before the first request.
+    pub(crate) fn walk_macro(
+        &self,
+        index: usize,
+        chain: &mut Chain,
+        at: String,
+    ) -> Result<(), String> {
+        let definition = &self.macros[index];
+        chain.enter(Node::Macro(index), definition.step.clone(), at)?;
+        if chain.known_to_fit(index) {
+            chain.leave();
+            return Ok(());
+        }
+        let outer = chain.begin();
+        let here = macro_site(definition);
+        for step in &definition.body {
+            match self.find(&step.text)? {
+                Some((StepTarget::Macro(target), _)) => {
+                    self.walk_macro(target, chain, here.clone())?;
+                }
+                Some((StepTarget::Builtin { id, .. }, caps)) if is_include(id) => {
+                    let scenario = (id == StepId::IncludeScenario).then(|| caps[1].as_str());
+                    self.walk_macro_include(definition, &caps[0], scenario, chain)?;
+                }
+                _ => {}
+            }
+        }
+        chain.finish(index, outer);
+        chain.leave();
+        Ok(())
+    }
+
+    /// One `I include` in a macro body, resolved against the macro's own file
+    /// and written with no `with:` table.
+    fn walk_macro_include(
+        &self,
+        definition: &MacroDef,
+        path_literal: &str,
+        scenario: Option<&str>,
+        chain: &mut Chain,
+    ) -> Result<(), String> {
+        let here = macro_site(definition);
+        let base = definition.source.parent().unwrap_or(Path::new("."));
+        crate::validate::check_include_call(
+            path_literal,
+            scenario,
+            base,
+            None,
+            self,
+            chain,
+            here.clone(),
+        )
+        .map_err(|e| {
+            if chain.refused() {
+                e
+            } else {
+                format!("{e}, in macro {:?} from {here}", definition.step)
+            }
+        })
     }
 
     /// No macro step may be matched by a builtin or by a later macro.
@@ -57,25 +114,18 @@ impl Registry {
         Ok(())
     }
 
-    /// Checks every body step and returns, per macro, the macros it calls.
-    fn macro_graph(&self) -> Result<Vec<Vec<usize>>, String> {
-        let mut graph = vec![Vec::new(); self.macros.len()];
-        for (index, definition) in self.macros.iter().enumerate() {
+    /// Checks every body step of every macro.
+    fn check_macro_bodies(&self) -> Result<(), String> {
+        for definition in &self.macros {
             for step in &definition.body {
-                if let Some(target) = self.check_body_step(definition, step)? {
-                    graph[index].push(target);
-                }
+                self.check_body_step(definition, step)?;
             }
         }
-        Ok(graph)
+        Ok(())
     }
 
-    /// One macro body step: `Some(index)` when it calls another macro.
-    fn check_body_step(
-        &self,
-        definition: &MacroDef,
-        step: &MacroStep,
-    ) -> Result<Option<usize>, String> {
+    /// One macro body step: known, and valid for what it calls.
+    fn check_body_step(&self, definition: &MacroDef, step: &MacroStep) -> Result<(), String> {
         let at = || {
             format!(
                 "{:?} from {}:{}",
@@ -85,10 +135,16 @@ impl Registry {
             )
         };
         match self.find(&step.text)? {
-            Some((StepTarget::Builtin { .. }, _)) => Ok(None),
+            Some((StepTarget::Builtin { id, .. }, _)) if is_include(id) => {
+                if step.docstring.is_some() {
+                    return Err(format!(
+                        "I include with a doc string inside macro {} is not supported",
+                        at()
+                    ));
+                }
+                Ok(())
+            }
             Some((target @ StepTarget::Plugin { .. }, caps)) => {
-                // ponytail: a file included from a macro body is not
-                // walked, so its plugin steps are checked only at run time.
                 crate::validate::check_plugin_step(
                     self,
                     &target,
@@ -101,15 +157,14 @@ impl Registry {
                         .parent()
                         .unwrap_or(std::path::Path::new(".")),
                 )
-                .map_err(|e| format!("{e}, in macro {}", at()))?;
-                Ok(None)
+                .map_err(|e| format!("{e}, in macro {}", at()))
             }
             Some((StepTarget::Macro(_), _)) if step.docstring.is_some() => Err(format!(
                 "macro call {:?} with a doc string inside macro {} is not supported",
                 step.text,
                 at()
             )),
-            Some((StepTarget::Macro(target), _)) => Ok(Some(target)),
+            Some((StepTarget::Builtin { .. } | StepTarget::Macro(_), _)) => Ok(()),
             None => Err(format!(
                 "unknown step {:?} in macro {}{}",
                 step.text,
@@ -118,48 +173,12 @@ impl Registry {
             )),
         }
     }
-
-    fn visit(
-        &self,
-        index: usize,
-        graph: &[Vec<usize>],
-        visited: &mut [bool],
-        visiting: &mut [bool],
-        path: &mut Vec<usize>,
-    ) -> Result<(), String> {
-        if visiting[index] {
-            let start = path.iter().position(|item| *item == index).unwrap_or(0);
-            let mut cycle: Vec<&str> = path[start..]
-                .iter()
-                .map(|item| self.macros[*item].step.as_str())
-                .collect();
-            cycle.push(self.macros[index].step.as_str());
-            return Err(format!("cycle in macros: {}", cycle.join(" → ")));
-        }
-        if visited[index] {
-            return Ok(());
-        }
-        visiting[index] = true;
-        path.push(index);
-        for child in &graph[index] {
-            self.visit(*child, graph, visited, visiting, path)?;
-        }
-        path.pop();
-        visiting[index] = false;
-        visited[index] = true;
-        Ok(())
-    }
 }
 
-fn macro_depth(index: usize, graph: &[Vec<usize>], memo: &mut [Option<usize>]) -> usize {
-    if let Some(depth) = memo[index] {
-        return depth;
-    }
-    let depth = 1 + graph[index]
-        .iter()
-        .map(|child| macro_depth(*child, graph, memo))
-        .max()
-        .unwrap_or(0);
-    memo[index] = Some(depth);
-    depth
+fn macro_site(definition: &MacroDef) -> String {
+    format!(
+        "{}:{}",
+        crate::feature::display_path(&definition.source),
+        definition.line
+    )
 }
