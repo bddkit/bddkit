@@ -1,3 +1,4 @@
+use crate::diagnostic::{DUMP_BODY, truncate};
 use crate::failure::StepError;
 use crate::polling::{AttemptError, AttemptResult};
 use crate::world::World;
@@ -115,7 +116,7 @@ pub fn extract_json_from_variable(
     } else {
         path::read(&v, p).map(scalar)
     }
-    .map_err(|e| StepError::input(e.to_string()))?;
+    .map_err(|e| guarded(w, StepError::input(e.to_string())))?;
     set_variable(w, name, &value, global)
 }
 
@@ -162,6 +163,20 @@ fn variable<'a>(w: &'a World, name: &str) -> Result<&'a str, AttemptError> {
 fn variable_json(w: &World, name: &str) -> Result<serde_json::Value, AttemptError> {
     serde_json::from_str(variable(w, name)?)
         .map_err(|e| AttemptError::input(format!("variable {name:?} is not valid JSON: {e}")))
+}
+
+/// A message that quotes a value of the document: masked first, then cut, so a
+/// secret longer than the cut cannot show as an unmasked prefix. The cut holds
+/// under `--reveal` too.
+fn guarded(w: &World, error: StepError) -> StepError {
+    error.wrap(|m| truncate(&w.redactor.mask(m), DUMP_BODY))
+}
+
+fn guarded_attempt(w: &World, error: AttemptError) -> AttemptError {
+    match error {
+        AttemptError::NotYet(e) => AttemptError::NotYet(guarded(w, e)),
+        AttemptError::Fatal(e) => AttemptError::Fatal(guarded(w, e)),
+    }
 }
 
 /// Nothing runs between two attempts, so a variable cannot change under an
@@ -222,7 +237,7 @@ pub fn variable_node_count(
         .parse()
         .map_err(|_| AttemptError::input(format!("invalid count {expected:?}")))?;
     let document = variable_json(w, name)?;
-    settled(match path::count(&document, p) {
+    let result = match path::count(&document, p) {
         Ok(actual) => {
             let (holds, words) = match how {
                 Count::Exactly => (actual == want, ""),
@@ -243,7 +258,8 @@ pub fn variable_node_count(
             Err(AttemptError::assertion(e.to_string()))
         }
         Err(e) => Err(AttemptError::input(e.to_string())),
-    })
+    };
+    settled(result.map_err(|e| guarded_attempt(w, e)))
 }
 
 /// The doc string of a JSON step, parsed. Shared by the body and the variable steps.
@@ -327,7 +343,7 @@ fn json_check(
     check: impl FnOnce(&serde_json::Value, &serde_json::Value) -> AttemptResult,
 ) -> AttemptResult {
     let expected = expected_json(docstring)?;
-    settled(check(&variable_json(w, name)?, &expected))
+    settled(check(&variable_json(w, name)?, &expected).map_err(|e| guarded_attempt(w, e)))
 }
 
 pub fn variable_contains_json(w: &World, name: &str, docstring: Option<&String>) -> AttemptResult {
@@ -441,6 +457,40 @@ mod tests {
         assert!(error.message.contains("64"), "{error}");
         assert_eq!(world.vars.get("otp_ciphertext"), None);
         assert_eq!(world.vars.get("otp_ivHex"), None);
+    }
+
+    #[test]
+    fn a_secret_longer_than_the_cut_is_masked_not_cut_to_a_prefix() {
+        let secret = format!("s3cr3t-{}", "x".repeat(700));
+        let mut w = world_with("out", &format!(r#"{{"k":"{secret}"}}"#));
+        w.set_redactor(crate::privacy::Redactor::new(
+            &crate::privacy::Privacy::default(),
+            crate::privacy::Secrets::new(1),
+        ));
+        w.redactor.secret(&secret);
+        let long = guarded(&w, StepError::assertion(format!("found: {secret}")));
+        assert!(!long.message.contains("s3cr3t"), "{}", long.message);
+        assert!(long.message.contains("***"), "{}", long.message);
+        let input = guarded(&w, StepError::input("x"));
+        assert_eq!(input.kind, crate::failure::FailureKind::Input);
+        let not_yet = guarded_attempt(&w, AttemptError::not_yet(secret.clone()));
+        assert!(matches!(&not_yet, AttemptError::NotYet(e) if !e.message.contains("s3cr3t")));
+        let fatal = guarded_attempt(&w, AttemptError::assertion(secret.clone()));
+        assert!(matches!(fatal, AttemptError::Fatal(_)));
+    }
+
+    #[test]
+    fn extract_failure_quoting_a_long_secret_is_masked() {
+        let secret = format!("s3cr3t-{}", "y".repeat(700));
+        let mut w = world_with("out", r#"{"k":1}"#);
+        w.set_redactor(crate::privacy::Redactor::new(
+            &crate::privacy::Privacy::default(),
+            crate::privacy::Secrets::new(1),
+        ));
+        w.redactor.secret(&secret);
+        let e = extract_json_from_variable(&mut w, &format!("$.{secret}"), "out", "v", false)
+            .expect_err("missing key");
+        assert!(!e.message.contains("s3cr3t"), "{}", e.message);
     }
 
     fn world_with(name: &str, value: &str) -> World {

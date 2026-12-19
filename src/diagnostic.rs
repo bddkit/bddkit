@@ -72,7 +72,7 @@ pub struct SqlDiagnostic {
 pub type Place<'a> = &'a dyn Fn(String, &str) -> Value;
 
 /// The 600-character cut of a body in the console dump.
-const DUMP_BODY: usize = 600;
+pub const DUMP_BODY: usize = 600;
 
 pub fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() > n {
