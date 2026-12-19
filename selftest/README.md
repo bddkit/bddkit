@@ -28,7 +28,9 @@ cargo build
 | `features/examples_tags.feature` | the tags an outline row carries from its `Examples:` block, in `--tag` and in the stream |
 | `features/evidence.feature` | the `attempt` number on the evidence of a polled step, in the stream |
 | `features/requires.feature` | what a skipped `@requires` scenario shows in the console, JUnit, Cucumber JSON and the stream, and that `--fail-on-skip` exits 2 naming it |
+| `features/templates.feature` | a secret exported by a step template is `***` in the caller's console output, and a `templates` folder inside `paths` is exit 2 |
 | `features/list.feature` | `bddkit list`: the rows it prints, that a config secret in a scenario name is masked, the exit 2 error object, and that a file that does not parse is listed with its error while `run` over it stays exit 2 |
+| `fixtures/templates/` | a project whose test calls a template that exports a secret, then fails on purpose; its `templates` folder is outside `paths` |
 | `fixtures/examples_tags/` | an outline with two `Examples:` blocks, one tagged, and the jq filter that prints each started scenario with its tags |
 | `fixtures/masking/` | a project whose six scenarios fail on purpose, with a config per variation (default, `words_only`, a committed `reveal`) |
 | `fixtures/polling/` | a project with one eventual assertion that times out, and the jq filter that prints the `attempt` of each evidence event |

@@ -5,6 +5,8 @@
 - config parse, `${VAR}` expansion and ambiguous `default_*`;
 - the plugin lock file and ABI versions;
 - macro conflicts and cycles;
+- step templates: the folders, conflicts between names, cycles, and the body of every template (a problem in one that a scenario calls is a failed row, in one nobody calls a `!` row);
+- a `templates` folder that overlaps `paths`;
 - undefined steps, and plugin steps a plugin's `validate_step` refuses;
 - malformed `@priority`/`@serial`/`@requires` tags, and an unmet `@requires` (a warning, a failure under `fail_on_skip`);
 - a `paths` that selects nothing;

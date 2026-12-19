@@ -21,10 +21,11 @@ The same rule covers the run's own options. `run` and `doctor` read them the sam
 | `tags` | `--tag` (repeatable) | `BDDKIT_TAG` (comma-separated) |
 | `paths` | positional paths (relative to the working directory) | `BDDKIT_PATHS` (comma-separated) |
 | `macro_paths` | `--macro-paths` (comma-separated) | `BDDKIT_MACRO_PATHS` |
+| `templates` | `--templates` (comma-separated; also on `list`, `list-all` and `steps list`) | `BDDKIT_TEMPLATES` |
 | `default_<group>` (`default_api`, `default_db`, `default_srp`, or a plugin group's) | `--default <group>=<name>` (repeatable; `--default-api` / `--default-db` / `--default-srp` are aliases) | `BDDKIT_DEFAULT_<GROUP>` (`BDDKIT_DEFAULT_API`, …) |
 | `options.polling.timeout_secs` / `interval_ms` | `--options-polling-timeout-secs` / `--options-polling-interval-ms` | `BDDKIT_OPTIONS_POLLING_TIMEOUT_SECS` / `BDDKIT_OPTIONS_POLLING_INTERVAL_MS` |
 
-`concurrency: 0` runs as 1. A flag or variable for a list (`tags`, `paths`, `macro_paths`) replaces the config's list instead of adding to it. There is no `_only` form, because adding to a tag filter or a path list is rarely what anyone means. A committed `fail_fast: true` changes CI behaviour, so CI can set `BDDKIT_FAIL_FAST=false`. The polling pair sets the global default only; a resource's own `options` still override it.
+`concurrency: 0` runs as 1. A flag or variable for a list (`tags`, `paths`, `macro_paths`, `templates`) replaces the config's list instead of adding to it. There is no `_only` form, because adding to a tag filter or a path list is rarely what anyone means. A committed `fail_fast: true` changes CI behaviour, so CI can set `BDDKIT_FAIL_FAST=false`. The polling pair sets the global default only; a resource's own `options` still override it.
 
 `<GROUP>` is the group name upper-cased with every character that is not a letter or a digit replaced by `_`, so `my-group` reads `BDDKIT_DEFAULT_MY_GROUP`. Two groups whose names differ only in case or symbols share one variable, so name such a group's default with the flag or the config. The variable is read for `api`, `db` and `srp` always and for a plugin group only when the config declares it. A group nothing declares, or a name its group does not declare, is exit 2.
 
