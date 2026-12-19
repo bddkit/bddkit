@@ -6,6 +6,7 @@
 )]
 
 mod annotations;
+mod call_graph;
 #[path = "../common/mod.rs"]
 mod common;
 mod config_discovery;

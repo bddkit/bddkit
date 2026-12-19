@@ -133,27 +133,6 @@ fn a_macro_call_and_an_include_have_the_role_call() {
 }
 
 #[test]
-fn an_include_that_cannot_load_is_still_a_call_without_a_definition() {
-    // A builtin include in a macro body is not walked by the static check.
-    let main = "Feature: f\n  Scenario: s\n    When I load a missing file\n";
-    let stream = stream(
-        "role-call-missing",
-        &[("f.feature", main)],
-        Some("- step: I load a missing file\n  do: [I include \"missing.feature\"]\n"),
-    );
-
-    let (started, finished) = step(&stream, "I include \"missing.feature\"");
-    assert_eq!(started["role"], "call");
-    assert!(started.get("definition").is_none(), "{started}");
-    assert_eq!(finished["kind"], "input");
-    let failure = of_type(&stream, "scenario_finished")[0]["failure"].clone();
-    assert!(
-        failure.as_str().is_some_and(|f| f.contains("no such file")),
-        "{failure}"
-    );
-}
-
-#[test]
 fn an_unresolved_step_has_no_role() {
     let stream = scenario(
         "role-unresolved",

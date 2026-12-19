@@ -1,5 +1,8 @@
+pub(crate) mod call_graph;
+
 use crate::feature::{LoadedFeature, TagFilter, display_path};
 use crate::steps::{Registry, StepTarget};
+use call_graph::{Chain, Node};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -54,12 +57,7 @@ pub fn check(features: &[&LoadedFeature], reg: &Registry, filter: &TagFilter) ->
                         message: "macro calls do not support a table".into(),
                     });
                 }
-                Ok(Some((StepTarget::Builtin { id, .. }, caps)))
-                    if matches!(
-                        id,
-                        crate::steps::StepId::Include | crate::steps::StepId::IncludeScenario
-                    ) =>
-                {
+                Ok(Some((StepTarget::Builtin { id, .. }, caps))) if call_graph::is_include(id) => {
                     if step.docstring.is_some() {
                         problems.push(Problem {
                             file: lf.path.clone(),
@@ -73,12 +71,14 @@ pub fn check(features: &[&LoadedFeature], reg: &Registry, filter: &TagFilter) ->
                     } else {
                         None
                     };
-                    if let Err(message) = check_one_include(
+                    if let Err(message) = check_include_call(
                         &caps[0],
                         scenario_name,
                         &base_dir,
                         step.table.as_deref(),
                         reg,
+                        &mut Chain::default(),
+                        format!("{}:{}", display_path(&lf.path), step.line),
                     ) {
                         problems.push(Problem {
                             file: lf.path.clone(),
@@ -219,42 +219,19 @@ pub fn unserved_resources(
 /// One include call, checked in full: literal path, resolution, scenario
 /// selection, its `with:`/Examples shape, and — recursively — every step of
 /// the selected scenario itself (Background + body), including any further
-/// `I include` it contains. Detects a cycle (the same resolved absolute file
-/// and scenario name reappearing on the current call stack) and caps nesting
-/// at depth 16, mirroring the macro cycle-DFS's reasoning without sharing its
-/// code (see CLAUDE.md).
-fn check_one_include(
+/// `I include` or macro call it contains. `chain` holds the calls open above
+/// this one and `at` is the `file:line` that wrote it: a cycle or a nesting
+/// over `MAX_DEPTH` is refused with the whole chain, for any mix of macros and
+/// includes (`call_graph`).
+pub(crate) fn check_include_call(
     path_literal: &str,
     scenario_name: Option<&str>,
     base_dir: &Path,
     with_table: Option<&[Vec<String>]>,
     reg: &Registry,
+    chain: &mut Chain,
+    at: String,
 ) -> Result<(), String> {
-    let mut stack = Vec::new();
-    check_include_recursive(
-        path_literal,
-        scenario_name,
-        base_dir,
-        with_table,
-        reg,
-        &mut stack,
-    )
-}
-
-fn check_include_recursive(
-    path_literal: &str,
-    scenario_name: Option<&str>,
-    base_dir: &Path,
-    with_table: Option<&[Vec<String>]>,
-    reg: &Registry,
-    stack: &mut Vec<(PathBuf, String)>,
-) -> Result<(), String> {
-    if stack.len() >= 16 {
-        return Err(format!(
-            "I include {path_literal:?}: nesting exceeds 16 (chain: {})",
-            render_chain(stack)
-        ));
-    }
     crate::include::check_literal(path_literal)?;
     let resolved = crate::include::resolve(path_literal, base_dir)?;
     let canonical = resolved.canonicalize().unwrap_or_else(|_| resolved.clone());
@@ -262,34 +239,28 @@ fn check_include_recursive(
     let crate::feature::ScenarioRef { scenario, rule } =
         crate::include::select_scenario(&included, scenario_name)?;
     crate::feature::exports_of(&included, scenario)?;
-    let node = (canonical, scenario.name.clone());
-    if let Some(pos) = stack.iter().position(|n| n == &node) {
-        let mut chain: Vec<String> = stack[pos..]
-            .iter()
-            .map(|(p, s)| format!("{} › {s:?}", display_path(p)))
-            .collect();
-        chain.push(format!("{} › {:?}", display_path(&node.0), node.1));
-        return Err(format!("cycle in includes: {}", chain.join(" → ")));
-    }
+    let label = match scenario_name {
+        Some(name) => format!("I include {path_literal:?} scenario {name:?}"),
+        None => format!("I include {path_literal:?}"),
+    };
+    chain.enter(Node::Include(canonical, scenario.name.clone()), label, at)?;
     let expanded = crate::include::build_scenario(scenario, with_table)?;
     let included_base = resolved
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let background = included.background_steps(rule);
 
-    stack.push(node);
     for step in background.iter().chain(expanded.steps.iter()) {
-        let result = check_include_body_step(step, &included_base, reg, stack);
-        if let Err(e) = result {
-            stack.pop();
-            return Err(format!(
-                "{}:{}: {e}",
-                crate::feature::display_path(&resolved),
-                step.line
-            ));
-        }
+        let here = format!("{}:{}", display_path(&resolved), step.line);
+        check_include_body_step(step, &included_base, reg, chain, here.clone()).map_err(|e| {
+            if chain.refused() {
+                e
+            } else {
+                format!("{here}: {e}")
+            }
+        })?;
     }
-    stack.pop();
+    chain.leave();
     Ok(())
 }
 
@@ -348,7 +319,8 @@ fn check_include_body_step(
     step: &crate::feature::ExpandedStep,
     base_dir: &Path,
     reg: &Registry,
-    stack: &mut Vec<(PathBuf, String)>,
+    chain: &mut Chain,
+    at: String,
 ) -> Result<(), String> {
     match reg.find(&step.text) {
         Ok(Some((StepTarget::Macro(_), _))) if step.docstring.is_some() => {
@@ -357,12 +329,8 @@ fn check_include_body_step(
         Ok(Some((StepTarget::Macro(_), _))) if step.table.is_some() => {
             Err("macro calls do not support a table".into())
         }
-        Ok(Some((StepTarget::Builtin { id, .. }, caps)))
-            if matches!(
-                id,
-                crate::steps::StepId::Include | crate::steps::StepId::IncludeScenario
-            ) =>
-        {
+        Ok(Some((StepTarget::Macro(index), _))) => reg.walk_macro(index, chain, at),
+        Ok(Some((StepTarget::Builtin { id, .. }, caps))) if call_graph::is_include(id) => {
             if step.docstring.is_some() {
                 return Err("I include does not support a docstring".into());
             }
@@ -371,13 +339,14 @@ fn check_include_body_step(
             } else {
                 None
             };
-            check_include_recursive(
+            check_include_call(
                 &caps[0],
                 scenario_name,
                 base_dir,
                 step.table.as_deref(),
                 reg,
-                stack,
+                chain,
+                at,
             )
         }
         Ok(Some((target, caps))) => check_plugin_step(
@@ -395,14 +364,6 @@ fn check_include_body_step(
         )),
         Err(e) => Err(e),
     }
-}
-
-fn render_chain(stack: &[(PathBuf, String)]) -> String {
-    stack
-        .iter()
-        .map(|(p, s)| format!("{} › {s:?}", display_path(p)))
-        .collect::<Vec<_>>()
-        .join(" → ")
 }
 
 #[cfg(test)]

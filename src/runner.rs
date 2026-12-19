@@ -158,7 +158,7 @@ fn resolve(
         if step.table.is_some() {
             return Err("a macro call does not support a table".into());
         }
-        if depth >= 16 {
+        if depth >= crate::validate::call_graph::MAX_DEPTH {
             return Err("macro nesting exceeds 16".into());
         }
     }
@@ -452,7 +452,7 @@ fn run_include<'a>(
         if caller_step.docstring.is_some() {
             return Err(StepError::input("I include does not support a docstring"));
         }
-        if depth >= 16 {
+        if depth >= crate::validate::call_graph::MAX_DEPTH {
             return Err(StepError::input("include nesting exceeds 16"));
         }
 
