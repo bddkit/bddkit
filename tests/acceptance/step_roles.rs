@@ -98,6 +98,29 @@ fn a_macro_call_and_an_include_have_the_role_call() {
         assert_eq!(role(&stream, text), Some("call"), "{text}");
         assert!(step(&stream, text).0.get("negative").is_none(), "{text}");
     }
+    // `definition` names what the call ran: the macro's line, the included scenario's line.
+    let definition = |text: &str| step(&stream, text).0["definition"].clone();
+    let macro_def = definition("I check quietly");
+    assert_eq!(macro_def["kind"], "macro");
+    assert!(
+        macro_def["file"]
+            .as_str()
+            .is_some_and(|f| f.ends_with("macros/m.yaml"))
+    );
+    assert_eq!(macro_def["line"], 1);
+    for text in [
+        "I include \"helper.feature\"",
+        "I include \"helper.feature\" scenario \"h\"",
+    ] {
+        let def = definition(text);
+        assert_eq!(def["kind"], "include", "{text}");
+        assert!(
+            def["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("helper.feature"))
+        );
+        assert_eq!(def["line"], 2, "{text}");
+    }
     let nested: Vec<_> = of_type(&stream, "step_started")
         .into_iter()
         .filter(|e| e.get("parent").is_some())
@@ -107,6 +130,27 @@ fn a_macro_call_and_an_include_have_the_role_call() {
         assert_eq!(inner["role"], "assertion", "{inner}");
         assert_eq!(inner["negative"], true, "{inner}");
     }
+}
+
+#[test]
+fn an_include_that_cannot_load_is_still_a_call_without_a_definition() {
+    // A builtin include in a macro body is not walked by the static check.
+    let main = "Feature: f\n  Scenario: s\n    When I load a missing file\n";
+    let stream = stream(
+        "role-call-missing",
+        &[("f.feature", main)],
+        Some("- step: I load a missing file\n  do: [I include \"missing.feature\"]\n"),
+    );
+
+    let (started, finished) = step(&stream, "I include \"missing.feature\"");
+    assert_eq!(started["role"], "call");
+    assert!(started.get("definition").is_none(), "{started}");
+    assert_eq!(finished["kind"], "input");
+    let failure = of_type(&stream, "scenario_finished")[0]["failure"].clone();
+    assert!(
+        failure.as_str().is_some_and(|f| f.contains("no such file")),
+        "{failure}"
+    );
 }
 
 #[test]

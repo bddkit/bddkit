@@ -12,7 +12,7 @@ use crate::failure::FailureKind;
 use crate::feature::{ExpandedScenario, LoadedFeature, ScenarioRef, display_path};
 use crate::plugin::reply::Plain;
 use crate::privacy::Redactor;
-use crate::steps::{StepKind, StepTarget};
+use crate::steps::StepKind;
 use crate::vars::NULL_SENTINEL;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+mod definition;
+pub use definition::{Definition, Matched};
 mod media;
 mod skipped;
 mod sources;
@@ -617,7 +619,7 @@ impl Trace {
         origin: Origin<'_>,
         source: &Path,
         vars: Vec<Value>,
-        target: Option<StepTarget>,
+        matched: Option<Matched>,
     ) {
         let Some(events) = &self.events else { return };
         let step = self.steps;
@@ -637,7 +639,7 @@ impl Trace {
             fields["parent"] = (*parent).into();
             fields["source"] = display_path(source).into();
         }
-        if let Some(target) = target {
+        if let Some(Matched { target, definition }) = matched {
             let (role, negative) = match target.own_kind() {
                 None => ("call", false),
                 Some(StepKind::Action) => ("action", false),
@@ -649,6 +651,9 @@ impl Trace {
             }
             if target.is_utility() {
                 fields["utility"] = true.into();
+            }
+            if let Some(Definition { kind, file, line }) = definition {
+                fields["definition"] = json!({"kind": kind, "file": file, "line": line});
             }
         }
         if let Some(index) = origin.index {
