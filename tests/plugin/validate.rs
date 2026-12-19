@@ -212,3 +212,49 @@ fn a_plugin_without_the_hook_accepts_every_step() {
     );
     assert_green(&run(&dir));
 }
+
+fn template_project(name: &str, feature: &str, template: &str) -> std::path::PathBuf {
+    let dir = project(name, feature, &format!("{ECHO_GROUP}templates: [steps]\n"));
+    std::fs::create_dir_all(dir.join("steps")).unwrap();
+    std::fs::write(dir.join("steps/t.feature"), template).unwrap();
+    dir
+}
+
+#[test]
+fn a_template_that_overlaps_a_plugin_step_is_exit_two_naming_both() {
+    let dir = template_project(
+        "template-overlap",
+        "Feature: f\n  Scenario: s\n    Given set variable \"x\" to \"1\"\n",
+        "Feature: t\n  Scenario: I echo the number {count:uint}\n    Given Show all variables\n",
+    );
+    let out = run(&dir);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("t.feature:2"), "{stderr}");
+    assert!(
+        stderr.contains("conflicts with plugin step \"I echo the number"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_reached_template_body_gets_its_plugin_steps_validated_and_an_unreached_one_does_not() {
+    let template =
+        "Feature: t\n  Scenario: I do the checked template\n    Given I echo validated \"bad\"\n";
+    let reached = template_project(
+        "template-validated",
+        "Feature: f\n  Scenario: s\n    When I do the checked template\n",
+        template,
+    );
+    let out = run(&reached);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("t.feature:3"), "{stderr}");
+
+    let unreached = template_project(
+        "template-unreached",
+        "Feature: f\n  Scenario: s\n    Given set variable \"x\" to \"1\"\n",
+        template,
+    );
+    assert_green(&run(&unreached));
+}

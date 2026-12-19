@@ -1,0 +1,17 @@
+# Runs the templates fixture, whose one scenario fails on purpose, and reads
+# what the console printed. It joins the serial chain like the other selftest
+# features, which share selftest/out.
+@serial(selftest)
+Feature: a step template keeps a secret masked in the caller's output
+
+  Scenario: a secret exported by a template is *** in the console
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/templates/bddkit.yaml"
+    Then the command exit code is 1
+    And the command output contains "actual:   ***"
+    And the command output does not contain "tmpl-secret-value-77"
+
+  Scenario: a template folder inside the test paths is exit 2 before the first request
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/templates/bddkit.yaml --templates selftest/fixtures/templates/features"
+    Then the command exit code is 2
+    And the command error output contains "overlap"
+    And the command error output contains "run not started"

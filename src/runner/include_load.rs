@@ -60,6 +60,10 @@ impl Resolved {
                 let def = reg.macro_def(*index);
                 Some(Definition::new("macro", &def.source, def.line))
             }
+            (StepTarget::Template(index), _) => {
+                let def = reg.template_def(*index);
+                Some(Definition::new("template", &def.file, def.line))
+            }
             (_, Some(Ok(loaded))) => {
                 Some(Definition::new("include", &loaded.resolved, loaded.line))
             }

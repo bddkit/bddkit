@@ -1,0 +1,576 @@
+//! Step templates (#365): a scenario of a file under `templates` is a step,
+//! called by its name; the registry refuses what cannot be told apart.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// A project of `files` written under a fresh folder, with `cfg.yaml` as given.
+fn project(name: &str, config: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bddkit-templates-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (file, text) in files {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    }
+    std::fs::write(dir.join("cfg.yaml"), config).expect("write config");
+    dir
+}
+
+const CONFIG: &str = "paths: [features]\ntemplates: [steps]\nresources:\n  api: {}\n";
+const SHOW: &str = "Feature: f\n  Scenario: s\n    Given Show all variables\n";
+
+fn bddkit(args: &[&str], dir: &Path) -> (Option<i32>, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_bddkit"))
+        .args(args)
+        .args(["--config", "cfg.yaml"])
+        .current_dir(dir)
+        .env_remove("BDDKIT_TEMPLATES")
+        .env_remove("BDDKIT_PATHS")
+        .output()
+        .expect("run bddkit");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.code(), text)
+}
+
+fn run(dir: &Path) -> (Option<i32>, String) {
+    bddkit(&["run"], dir)
+}
+
+const LOGIN: &str = "Feature: auth\n  Background:\n    Given set variable \"background\" to \"yes\"\n  @exports(buyer_id,secret_*)\n  Scenario: I am logged in as a buyer\n    Given set variable \"buyer_id\" to \"b-1\"\n    And set variable \"secret_token\" to \"s3cr3t-value\"\n    And set variable \"private\" to \"hidden\"\n    And variable \"background\" should be equal to \"yes\"\n";
+
+#[test]
+fn a_template_is_called_by_its_name_and_only_exports_come_back() {
+    let dir = project(
+        "call",
+        CONFIG,
+        &[
+            ("steps/auth.feature", LOGIN),
+            (
+                "features/orders.feature",
+                "Feature: orders\n  Scenario: s\n    Given set variable \"mine\" to \"1\"\n    When I am logged in as a buyer\n    Then variable \"buyer_id\" should be equal to \"b-1\"\n    And variable \"mine\" should be equal to \"1\"\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(0), "{text}");
+
+    // `private` is not exported.
+    let hidden = project(
+        "hidden",
+        CONFIG,
+        &[
+            ("steps/auth.feature", LOGIN),
+            (
+                "features/orders.feature",
+                "Feature: orders\n  Scenario: s\n    When I am logged in as a buyer\n    Then variable \"private\" should be equal to \"hidden\"\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&hidden);
+    assert_eq!(code, Some(1), "{text}");
+}
+
+#[test]
+fn the_callers_variables_are_invisible_inside_a_template() {
+    let dir = project(
+        "isolation",
+        CONFIG,
+        &[
+            (
+                "steps/inner.feature",
+                "Feature: t\n  Scenario: I look inside\n    Then variable \"caller_only\" should be equal to \"x\"\n",
+            ),
+            (
+                "features/a.feature",
+                "Feature: a\n  Scenario: s\n    Given set variable \"caller_only\" to \"x\"\n    When I look inside\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("caller_only"), "{text}");
+    assert!(text.contains("inner.feature"), "{text}");
+}
+
+#[test]
+fn a_call_is_one_step_with_the_template_steps_nested_under_it() {
+    let dir = project(
+        "stream",
+        CONFIG,
+        &[
+            ("steps/auth.feature", LOGIN),
+            (
+                "features/orders.feature",
+                "Feature: orders\n  Scenario: s\n    When I am logged in as a buyer\n",
+            ),
+        ],
+    );
+    let events = dir.join("events.ndjson");
+    let (code, text) = bddkit(&["run", "--events", events.to_str().expect("utf8")], &dir);
+    assert_eq!(code, Some(0), "{text}");
+    let stream: Vec<Value> = std::fs::read_to_string(&events)
+        .expect("stream")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("json"))
+        .collect();
+    let started: Vec<&Value> = stream
+        .iter()
+        .filter(|e| e["type"] == "step_started")
+        .collect();
+    let call = started
+        .iter()
+        .find(|e| e["text"] == "I am logged in as a buyer")
+        .expect("the call");
+    assert_eq!(call["role"], "call", "{call}");
+    assert_eq!(call["definition"]["kind"], "template", "{call}");
+    assert_eq!(call["definition"]["line"], 5, "{call}");
+    let nested = started.iter().filter(|e| e.get("parent").is_some()).count();
+    // The Background step and the four steps of the body.
+    assert_eq!(nested, 5, "{started:?}");
+}
+
+#[test]
+fn templates_and_tests_may_not_overlap() {
+    for (name, config) in [
+        (
+            "same",
+            "paths: [steps]\ntemplates: [steps]\nresources:\n  api: {}\n",
+        ),
+        (
+            "inside",
+            "paths: [.]\ntemplates: [steps]\nresources:\n  api: {}\n",
+        ),
+    ] {
+        let dir = project(
+            name,
+            config,
+            &[
+                ("steps/auth.feature", LOGIN),
+                ("features/orders.feature", SHOW),
+            ],
+        );
+        let (code, text) = run(&dir);
+        assert_eq!(code, Some(2), "{name}: {text}");
+        assert!(
+            text.contains("steps") && text.contains("overlap"),
+            "{name}: {text}"
+        );
+        let (code, text) = bddkit(&["doctor"], &dir);
+        assert_eq!(code, Some(1), "{name}: {text}");
+    }
+    // The flag counts as a `templates` entry like the config's own.
+    let dir = project(
+        "flag",
+        CONFIG,
+        &[("steps/auth.feature", LOGIN), ("features/f.feature", SHOW)],
+    );
+    let (code, text) = bddkit(&["run", "--templates", "features"], &dir);
+    assert_eq!(code, Some(2), "{text}");
+}
+
+#[test]
+fn the_same_name_twice_or_a_name_a_builtin_matches_is_exit_two_naming_both_places() {
+    let one = "Feature: a\n  Scenario: I do it\n    Given Show all variables\n";
+    let twice = project(
+        "twice",
+        CONFIG,
+        &[
+            ("steps/a.feature", one),
+            ("steps/b.feature", one),
+            ("features/f.feature", SHOW),
+        ],
+    );
+    let (code, text) = run(&twice);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(
+        text.contains("a.feature:2") && text.contains("b.feature:2"),
+        "{text}"
+    );
+
+    let builtin = project(
+        "builtin",
+        CONFIG,
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: variable \"{name}\" should be equal to \"{value}\"\n    Given Show all variables\n",
+            ),
+            ("features/f.feature", SHOW),
+        ],
+    );
+    let (code, text) = run(&builtin);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(
+        text.contains("a.feature:2") && text.contains("conflicts with builtin step"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_broken_template_name_is_exit_two_on_any_run() {
+    let dir = project(
+        "broken",
+        CONFIG,
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I call {broken\n    Given Show all variables\n",
+            ),
+            ("features/f.feature", SHOW),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("a.feature:2"), "{text}");
+}
+
+#[test]
+fn a_body_is_checked_only_when_a_selected_scenario_reaches_it() {
+    let template = (
+        "steps/a.feature",
+        "Feature: a\n  Scenario: I use a missing thing\n    Given the moon is full\n",
+    );
+    let unreached = project(
+        "unreached",
+        CONFIG,
+        &[template, ("features/f.feature", SHOW)],
+    );
+    let (code, text) = run(&unreached);
+    assert_eq!(code, Some(0), "{text}");
+
+    let reached = project(
+        "reached",
+        CONFIG,
+        &[
+            template,
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given Show all variables\n    And I use a missing thing\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&reached);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(
+        text.contains("unknown step") && text.contains("a.feature:3"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_cycle_through_templates_is_exit_two_naming_every_hop() {
+    let dir = project(
+        "cycle",
+        CONFIG,
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I do A\n    Given I do B\n  Scenario: I do B\n    Given I do A\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I do A\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("cycle in templates"), "{text}");
+    assert!(text.contains("a.feature:3 I do B"), "{text}");
+}
+
+#[test]
+fn including_a_template_file_says_how_to_call_it_and_a_plain_file_still_works_from_one() {
+    let dir = project(
+        "include",
+        CONFIG,
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I do A\n    Given I include \"../helpers/h.feature\"\n",
+            ),
+            (
+                "helpers/h.feature",
+                "Feature: h\n  Scenario: h\n    Given set variable \"h\" to \"1\"\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I do A\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(0), "{text}");
+
+    let bad = project(
+        "include-template",
+        CONFIG,
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I do A\n    Given Show all variables\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I include \"../steps/a.feature\" scenario \"I do A\"\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&bad);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("call it as: Given I do A"), "{text}");
+    assert!(text.contains("f.feature:3"), "{text}");
+}
+
+#[test]
+fn a_missing_templates_folder_is_not_an_error() {
+    let dir = project(
+        "missing",
+        "paths: [features]\ntemplates: [steps, nowhere]\nresources:\n  api: {}\n",
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I do A\n    Given Show all variables\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I do A\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
+fn list_never_shows_a_template_file_as_a_test() {
+    let files = [
+        (
+            "steps/a.feature",
+            "Feature: a\n  Scenario: I do A\n    Given Show all variables\n",
+        ),
+        (
+            "features/f.feature",
+            "Feature: f\n  Scenario: s\n    Given I do A\n",
+        ),
+    ];
+    // `paths` holds the templates, as the config or as `--templates` has it.
+    let by_config = project(
+        "list-config",
+        "paths: [.]\ntemplates: [steps]\nresources:\n  api: {}\n",
+        &files,
+    );
+    let by_flag = project("list-flag", "paths: [.]\nresources:\n  api: {}\n", &files);
+    for (dir, args) in [
+        (by_config, vec!["list"]),
+        (by_flag, vec!["list", "--templates", "steps"]),
+    ] {
+        let (code, text) = bddkit(&args, &dir);
+        assert_eq!(code, Some(0), "{text}");
+        assert!(text.contains("f.feature"), "{text}");
+        assert!(!text.contains("a.feature"), "{text}");
+    }
+}
+
+#[test]
+fn a_macro_called_from_a_test_validates_the_templates_it_calls() {
+    let macros = "- step: I do the macro thing\n  do: [I do the template thing]\n";
+    let template = "Feature: a\n  Scenario: I do the template thing\n    Given the moon is full\n";
+    let config = "paths: [features]\nmacro_paths: [macros.yaml]\ntemplates: [steps]\nresources:\n  api: {}\n";
+    let reached = project(
+        "macro-reached",
+        config,
+        &[
+            ("macros.yaml", macros),
+            ("steps/a.feature", template),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I do the macro thing\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&reached);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(
+        text.contains("a.feature:3") && text.contains("unknown step"),
+        "{text}"
+    );
+
+    let unreached = project(
+        "macro-unreached",
+        config,
+        &[
+            ("macros.yaml", macros),
+            ("steps/a.feature", template),
+            ("features/f.feature", SHOW),
+        ],
+    );
+    let (code, text) = run(&unreached);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
+fn a_cycle_through_a_template_and_a_macro_is_exit_two() {
+    let dir = project(
+        "mixed-cycle",
+        "paths: [features]\nmacro_paths: [macros.yaml]\ntemplates: [steps]\nresources:\n  api: {}\n",
+        &[
+            (
+                "macros.yaml",
+                "- step: I do the macro thing\n  do: [I do the template thing]\n",
+            ),
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I do the template thing\n    Given I do the macro thing\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I do the template thing\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("cycle in templates and macros"), "{text}");
+}
+
+#[test]
+fn the_background_of_a_rule_runs_on_every_call_after_the_files_own() {
+    let dir = project(
+        "rule",
+        CONFIG,
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Background:\n    Given set variable \"order\" to \"file\"\n  Rule: r\n    Background:\n      Given set variable \"rule\" to \"yes\"\n    @exports(order,rule)\n    Scenario: I do the ruled thing\n      Given variable \"order\" should be equal to \"file\"\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I do the ruled thing\n    And I do the ruled thing\n    Then variable \"rule\" should be equal to \"yes\"\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(0), "{text}");
+}
+
+#[test]
+fn a_template_reached_after_a_bad_step_is_still_called_and_its_problem_is_a_failed_row() {
+    let dir = project(
+        "after-bad",
+        CONFIG,
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I do A\n    Given the moon is full\n    And I do B\n  Scenario: I do B\n    Given the sun is out\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I do A\n",
+            ),
+        ],
+    );
+    let (code, text) = bddkit(&["doctor"], &dir);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("the sun is out"), "{text}");
+    assert!(!text.contains("called by no scenario"), "{text}");
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("the sun is out"), "{text}");
+}
+
+#[test]
+fn doctor_warns_about_a_missing_folder_and_a_broken_template_nobody_calls() {
+    let dir = project(
+        "doctor",
+        "paths: [features]\ntemplates: [steps, nowhere]\nresources:\n  api: {}\n",
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I use a missing thing\n    Given the moon is full\n  Scenario: I ask for \"{who}\"\n    Given Show all variables\n",
+            ),
+            ("features/f.feature", SHOW),
+        ],
+    );
+    let (code, text) = bddkit(&["doctor"], &dir);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("the folder does not exist"), "{text}");
+    assert!(
+        text.contains(
+            "template \"I use a missing thing\" is called by no scenario in this suite and would fail"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("has no type and can match across quotes"),
+        "{text}"
+    );
+
+    // The same body, called: a failed row, as in `run`.
+    let called = project(
+        "doctor-called",
+        CONFIG,
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I use a missing thing\n    Given the moon is full\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I use a missing thing\n",
+            ),
+        ],
+    );
+    let (code, text) = bddkit(&["doctor"], &called);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("unknown step"), "{text}");
+}
+
+#[test]
+fn the_secret_mark_of_an_exported_variable_travels_to_the_caller() {
+    // A value this short never joins the redactor's set, so only the mark hides
+    // it where a later step reads `<<pw>>` (`step_started.vars`).
+    let dir = project(
+        "mark",
+        CONFIG,
+        &[
+            (
+                "steps/keep.feature",
+                "Feature: k\n  @exports(pw)\n  Scenario: I keep the password {pw:secret}\n    Given Show all variables\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given I keep the password \"zq9\"\n    And set variable \"copy\" to \"<<pw>>\"\n",
+            ),
+        ],
+    );
+    let events = dir.join("events.ndjson");
+    let (code, text) = bddkit(
+        &[
+            "run",
+            "--evidence",
+            "--events",
+            events.to_str().expect("utf8"),
+        ],
+        &dir,
+    );
+    assert_eq!(code, Some(0), "{text}");
+    let stream = std::fs::read_to_string(&events).expect("stream");
+    let copy = stream
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("json"))
+        .find(|e| {
+            e["type"] == "step_started"
+                && e["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with("set variable \"copy\""))
+        })
+        .expect("the copy step");
+    assert_eq!(copy["vars"], serde_json::json!([["pw", "***"]]), "{copy}");
+}

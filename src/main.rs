@@ -33,6 +33,7 @@ mod settings;
 mod steps;
 mod suite;
 mod telemetry;
+mod templates;
 mod unique;
 mod upgrade;
 mod validate;
@@ -778,6 +779,8 @@ struct ListArgs {
     lang: Option<String>,
     #[command(flatten)]
     dir: DirArgs,
+    #[command(flatten)]
+    templates: settings::TemplatesArgs,
 }
 
 /// Bare `bddkit steps` is a signpost, not an error: it prints what the family
@@ -990,33 +993,6 @@ pub(crate) fn config_dir(config_path: &std::path::Path) -> &std::path::Path {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => std::path::Path::new("."),
     }
-}
-
-/// The one piece of startup `run` and `doctor` genuinely share.
-///
-/// `with_macros_and_plugins`, not `with_macros` plus a registration loop:
-/// macros are validated after everything is registered, so a macro body may
-/// name a plugin step. Both callers build it before checking any step, which
-/// is what keeps invariant 1 — every step of every selected scenario is
-/// matched before the first request.
-///
-/// Deliberately not a `build_context`: `doctor` needs neither `Apis` nor
-/// `RunContext`, and a shared constructor that builds both for a caller that
-/// wants neither is how an aggregator grows a builder.
-fn build_registry(
-    cfg: &config::Config,
-    plugins: Option<&Arc<plugin::Plugins>>,
-) -> std::result::Result<steps::Registry, String> {
-    let plugin_steps = plugins.map(|p| p.steps()).unwrap_or_default();
-    let plugin_groups = plugins.map(|p| p.group_names()).unwrap_or_default();
-    macros::MacroCatalog::load(&cfg.macro_paths).and_then(|catalog| {
-        steps::Registry::with_macros_and_plugins(
-            catalog,
-            &plugin_steps,
-            &plugin_groups,
-            plugins.cloned(),
-        )
-    })
 }
 
 /// The operator's "please stop" signals — Ctrl-C, a CI system's polite kill or

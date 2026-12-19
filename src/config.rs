@@ -33,6 +33,9 @@ pub struct Config {
     pub tags: Vec<String>,
     #[serde(default)]
     pub macro_paths: Vec<PathBuf>,
+    /// Folders of step templates: Gherkin scenarios whose name is a step.
+    #[serde(default)]
+    pub templates: Vec<PathBuf>,
     pub paths: Vec<PathBuf>,
     pub resources: Resources,
     #[serde(default)]

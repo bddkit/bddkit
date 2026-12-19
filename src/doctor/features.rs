@@ -68,9 +68,12 @@ pub(super) fn check_features(
     let selects_nothing = !loaded.iter().any(|lf| lf.has_selected_scenario(&selection));
     let unmarked = unmarked_names(&loaded, registry.ok(), words);
 
+    let mut reached = BTreeSet::new();
     let skipped = match registry {
         Ok(registry) => {
-            problems.extend(step_problems(&loaded, registry, &filter, plugins));
+            let (found, touched) = step_problems(&loaded, registry, &filter, plugins);
+            problems.extend(found);
+            reached = touched;
             None
         }
         Err(reason) => Some(reason),
@@ -101,6 +104,8 @@ pub(super) fn check_features(
     } else {
         report.push("steps", None, Status::Ok, &steps_detail(&loaded, registry));
     }
+
+    super::templates::check_templates(report, cfg, registry.ok(), &reached);
 
     // `run` looks at the requirements here, over the rows it selects.
     push_requires(report, cfg, &loaded, &selection);
@@ -163,16 +168,16 @@ fn step_problems(
     registry: &crate::steps::Registry,
     filter: &feature::TagFilter,
     plugins: Option<&crate::plugin::Plugins>,
-) -> Vec<(String, String)> {
+) -> (Vec<(String, String)>, BTreeSet<usize>) {
     let borrowed: Vec<&feature::LoadedFeature> = loaded.iter().map(Arc::as_ref).collect();
-    let mut found = validate::check(&borrowed, registry, filter);
+    let (mut found, reached) = validate::check_reaching(&borrowed, registry, filter);
     found.extend(validate::unserved_resources(
         &borrowed,
         registry,
         filter,
         |target| unserved_group(plugins, target),
     ));
-    found
+    let found = found
         .into_iter()
         .map(|p| {
             (
@@ -180,7 +185,8 @@ fn step_problems(
                 p.message,
             )
         })
-        .collect()
+        .collect();
+    (found, reached)
 }
 
 /// The `ok` detail of the `steps` row: the count, and, when the registry is

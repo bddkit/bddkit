@@ -11,12 +11,15 @@ use crate::steps::{Args, OptionsSource, Registry, StepId, StepKind, StepTarget, 
 mod end_hooks;
 mod include_load;
 use include_load::{LoadedInclude, load_if_include};
+mod include_call;
 mod plugin_step;
+mod template_call;
+use include_call::{include_exports, include_with_values};
 pub mod requires;
 mod results;
 
 use crate::unique::Generator;
-use crate::vars::{VarStack, interpolate, interpolate_with};
+use crate::vars::{VarStack, interpolate_with};
 use crate::world::World;
 use anyhow::Result;
 use end_hooks::reset_failure;
@@ -151,15 +154,15 @@ fn resolve(
     let Some((target, caps, params)) = reg.find_with_params(&step.text)? else {
         return Err("unknown step".into());
     };
-    if matches!(target, StepTarget::Macro(_)) {
+    if let Some(what) = target.call_kind() {
         if step.docstring.is_some() {
-            return Err("a macro call does not support a docstring".into());
+            return Err(format!("a {what} call does not support a docstring"));
         }
         if step.table.is_some() {
-            return Err("a macro call does not support a table".into());
+            return Err(format!("a {what} call does not support a table"));
         }
         if depth >= crate::validate::call_graph::MAX_DEPTH {
-            return Err("macro nesting exceeds 16".into());
+            return Err(format!("{what} nesting exceeds 16"));
         }
     }
     let include = load_if_include(target, &caps, source);
@@ -222,7 +225,7 @@ fn execute_step<'a>(
             StepTarget::Plugin { lib, step, .. } => {
                 Some(world.plugins.usage_group(lib, step).to_string().into())
             }
-            StepTarget::Macro(_) => None,
+            StepTarget::Macro(_) | StepTarget::Template(_) => None,
         });
         world.trace.step_started(
             &step.keyword,
@@ -283,6 +286,11 @@ async fn run_step(
                 unreachable!("resolve interpolates every step but an include");
             };
             run_macro(world, reg, step, generator, depth, index, args).await
+        }
+        StepTarget::Template(index) => {
+            let call = template_call::Call::new(step, source, generator, depth);
+            let args = args.unwrap_or_else(|| unreachable!("resolve interpolates every step"));
+            template_call::run_template(world, reg, call, index, args).await
         }
         StepTarget::Plugin {
             lib,
@@ -557,28 +565,6 @@ struct IncludeSite<'a> {
     resolved: &'a std::path::Path,
 }
 
-/// The `with:` table of an include as `(name, value)` pairs, interpolated in
-/// the CALLER's scope, before the variables are swapped. The shape (exactly
-/// one data row) is already guaranteed by `include::build_scenario`.
-fn include_with_values(
-    world: &World,
-    caller_step: &ExpandedStep,
-    generator: &Generator,
-) -> Result<Vec<(String, String)>, StepError> {
-    let Some(table) = &caller_step.table else {
-        return Ok(Vec::new());
-    };
-    let [header, row] = table.as_slice() else {
-        unreachable!("build_scenario already validated exactly one data row")
-    };
-    let mut out = Vec::with_capacity(header.len());
-    for (name, raw) in header.iter().zip(row.iter()) {
-        let value = interpolate(raw, &world.vars, generator).map_err(StepError::input)?;
-        out.push((name.clone(), value));
-    }
-    Ok(out)
-}
-
 /// Prints the variables an include or a macro hands back, in debug mode.
 fn debug_exports<'a>(world: &World, exported: impl Iterator<Item = (&'a String, &'a str)>) {
     if !world.debug {
@@ -652,40 +638,6 @@ async fn run_included_steps(
         }
     }
     run_result
-}
-
-/// The variables an include exports, renamed with the call-site prefix: it
-/// renames every exported variable to `<p>_<name>` as it crosses back into the
-/// caller's scope — this is what lets two includes of the same flow (e.g.
-/// registering a buyer and a seller) coexist without the second overwriting
-/// the first.
-fn include_exports(
-    world: &World,
-    exports: &[String],
-    prefix: Option<&str>,
-    path_literal: &str,
-) -> Result<Vec<(String, String)>, StepError> {
-    let apply_prefix = |name: String| match prefix {
-        Some(p) => format!("{p}_{name}"),
-        None => name,
-    };
-    let mut resolved_exports = Vec::new();
-    for name in exports {
-        if let Some(glob_prefix) = name.strip_suffix('*') {
-            for (k, v) in world.vars.all_vars() {
-                if k.starts_with(glob_prefix) {
-                    resolved_exports.push((apply_prefix(k), v));
-                }
-            }
-        } else if let Some(v) = world.vars.get(name) {
-            resolved_exports.push((apply_prefix(name.clone()), v.to_string()));
-        } else {
-            return Err(StepError::input(format!(
-                "I include {path_literal:?}: declared export {name:?}, but the variable is not set"
-            )));
-        }
-    }
-    Ok(resolved_exports)
 }
 
 /// The SQL-NULL sentinel prints as `<<null>>` in debug output, never the raw

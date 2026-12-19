@@ -1,4 +1,6 @@
 pub(crate) mod call_graph;
+mod templates;
+pub(crate) use templates::check_template_body;
 
 use crate::feature::{LoadedFeature, TagFilter, display_path};
 use crate::steps::{Registry, StepTarget};
@@ -35,93 +37,108 @@ struct SelectedStep {
 /// problems at once — a run that fails midway due to a typo costs more
 /// than a full check that takes milliseconds.
 pub fn check(features: &[&LoadedFeature], reg: &Registry, filter: &TagFilter) -> Vec<Problem> {
+    check_reaching(features, reg, filter).0
+}
+
+/// `check`, and the templates the selected steps reach, directly or through
+/// macros, includes and other templates: `doctor` tells a template nobody
+/// calls from one that is called and broken.
+pub fn check_reaching(
+    features: &[&LoadedFeature],
+    reg: &Registry,
+    filter: &TagFilter,
+) -> (Vec<Problem>, std::collections::BTreeSet<usize>) {
     let mut problems = Vec::new();
+    let mut reached = std::collections::BTreeSet::new();
+    let mut validated = std::collections::BTreeSet::new();
     for lf in features {
         let base_dir = lf
             .path
             .parent()
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         for step in selected_steps(lf, filter) {
-            match reg.find(&step.text) {
-                Ok(Some((StepTarget::Macro(_), _))) if step.docstring.is_some() => {
-                    problems.push(Problem {
-                        file: lf.path.clone(),
-                        line: step.line,
-                        message: "macro calls do not support a docstring".into(),
-                    });
-                }
-                Ok(Some((StepTarget::Macro(_), _))) if step.table.is_some() => {
-                    problems.push(Problem {
-                        file: lf.path.clone(),
-                        line: step.line,
-                        message: "macro calls do not support a table".into(),
-                    });
-                }
-                Ok(Some((StepTarget::Builtin { id, .. }, caps))) if call_graph::is_include(id) => {
-                    if step.docstring.is_some() {
-                        problems.push(Problem {
-                            file: lf.path.clone(),
-                            line: step.line,
-                            message: "I include does not support a docstring".into(),
-                        });
-                        continue;
-                    }
-                    let scenario_name = if id == crate::steps::StepId::IncludeScenario {
-                        Some(caps[1].as_str())
-                    } else {
-                        None
-                    };
-                    if let Err(message) = check_include_call(
-                        &caps[0],
-                        scenario_name,
-                        &base_dir,
-                        step.table.as_deref(),
-                        reg,
-                        &mut Chain::default(),
-                        format!("{}:{}", display_path(&lf.path), step.line),
-                    ) {
-                        problems.push(Problem {
-                            file: lf.path.clone(),
-                            line: step.line,
-                            message,
-                        });
-                    }
-                }
-                Ok(Some((target, caps))) => {
-                    let checked = check_plugin_step(
-                        reg,
-                        &target,
-                        &caps,
-                        step.docstring.as_deref(),
-                        step.table.as_deref(),
-                        &base_dir,
-                    );
-                    if let Err(message) = checked {
-                        problems.push(Problem {
-                            file: lf.path.clone(),
-                            line: step.line,
-                            message,
-                        });
-                    }
-                }
-                Ok(None) => problems.push(Problem {
+            let at = format!("{}:{}", display_path(&lf.path), step.line);
+            let mut chain = Chain::default();
+            let verdict = check_step(reg, &step, &base_dir, &mut chain, at.clone());
+            validated.extend(chain.templates());
+            reached.extend(chain.templates());
+            if let Err(message) = verdict {
+                // The check stops at the first bad step, so what a call reaches
+                // after it is found by a walk that only follows calls.
+                let mut walk = Chain::default();
+                reach_step(reg, &step, &base_dir, &mut walk, at);
+                reached.extend(walk.templates());
+                problems.push(Problem {
                     file: lf.path.clone(),
                     line: step.line,
-                    message: format!(
-                        "unknown step: {:?}{}",
-                        step.text,
-                        reg.unknown_step_detail(&step.text)
-                    ),
-                }),
-                Err(e) => problems.push(Problem {
-                    file: lf.path.clone(),
-                    line: step.line,
-                    message: e,
-                }),
+                    message,
+                });
             }
         }
     }
-    problems
+    templates::settle(reg, &mut reached, &mut validated, &mut problems);
+    (problems, reached)
+}
+
+/// The templates a step reaches, without checking anything else about it.
+// ponytail: an error in an include inside a template body still ends this
+// walk early; follow includes with a graph-only walk if that ever shows.
+fn reach_step(reg: &Registry, step: &SelectedStep, base_dir: &Path, chain: &mut Chain, at: String) {
+    let _ = match reg.find(&step.text) {
+        Ok(Some((StepTarget::Template(index), _))) => reg.walk_template(index, chain, at),
+        Ok(Some((StepTarget::Macro(index), _))) => reg.walk_macro(index, chain, at),
+        Ok(Some((StepTarget::Builtin { id, .. }, caps))) if call_graph::is_include(id) => {
+            let scenario = (id == crate::steps::StepId::IncludeScenario).then(|| caps[1].as_str());
+            check_include_call(&caps[0], scenario, base_dir, None, reg, chain, at)
+        }
+        _ => Ok(()),
+    };
+}
+
+/// One step of a feature file: matched, and checked for what it calls.
+fn check_step(
+    reg: &Registry,
+    step: &SelectedStep,
+    base_dir: &Path,
+    chain: &mut Chain,
+    at: String,
+) -> Result<(), String> {
+    match reg.find(&step.text) {
+        Ok(Some((StepTarget::Builtin { id, .. }, caps))) if call_graph::is_include(id) => {
+            if step.docstring.is_some() {
+                return Err("I include does not support a docstring".into());
+            }
+            let scenario_name =
+                (id == crate::steps::StepId::IncludeScenario).then(|| caps[1].as_str());
+            check_include_call(
+                &caps[0],
+                scenario_name,
+                base_dir,
+                step.table.as_deref(),
+                reg,
+                chain,
+                at,
+            )
+        }
+        Ok(Some((target, caps))) => check_target(
+            reg,
+            &target,
+            &caps,
+            Attached {
+                docstring: step.docstring.as_deref(),
+                table: step.table.as_deref(),
+            },
+            base_dir,
+            chain,
+            at,
+        ),
+        Ok(None) => Err(format!(
+            "unknown step: {:?}{}",
+            step.text,
+            reg.unknown_step_detail(&step.text)
+        )),
+        Err(e) => Err(e),
+    }
 }
 
 /// Every step a run would execute from this file. Background is always
@@ -234,6 +251,12 @@ pub(crate) fn check_include_call(
 ) -> Result<(), String> {
     crate::include::check_literal(path_literal)?;
     let resolved = crate::include::resolve(path_literal, base_dir)?;
+    if let Some(calls) = reg.templates().calls_in(&resolved) {
+        return Err(format!(
+            "I include {path_literal:?}: {} is a template file; call it as: {calls}",
+            display_path(&resolved)
+        ));
+    }
     let canonical = resolved.canonicalize().unwrap_or_else(|_| resolved.clone());
     let included = crate::feature::load(&resolved).map_err(|e| e.to_string())?;
     let crate::feature::ScenarioRef { scenario, rule } =
@@ -323,22 +346,12 @@ fn check_include_body_step(
     at: String,
 ) -> Result<(), String> {
     match reg.find(&step.text) {
-        Ok(Some((StepTarget::Macro(_), _))) if step.docstring.is_some() => {
-            Err("macro calls do not support a docstring".into())
-        }
-        Ok(Some((StepTarget::Macro(_), _))) if step.table.is_some() => {
-            Err("macro calls do not support a table".into())
-        }
-        Ok(Some((StepTarget::Macro(index), _))) => reg.walk_macro(index, chain, at),
         Ok(Some((StepTarget::Builtin { id, .. }, caps))) if call_graph::is_include(id) => {
             if step.docstring.is_some() {
                 return Err("I include does not support a docstring".into());
             }
-            let scenario_name = if id == crate::steps::StepId::IncludeScenario {
-                Some(caps[1].as_str())
-            } else {
-                None
-            };
+            let scenario_name =
+                (id == crate::steps::StepId::IncludeScenario).then(|| caps[1].as_str());
             check_include_call(
                 &caps[0],
                 scenario_name,
@@ -349,13 +362,17 @@ fn check_include_body_step(
                 at,
             )
         }
-        Ok(Some((target, caps))) => check_plugin_step(
+        Ok(Some((target, caps))) => check_target(
             reg,
             &target,
             &caps,
-            step.docstring.as_deref(),
-            step.table.as_deref(),
+            Attached {
+                docstring: step.docstring.as_deref(),
+                table: step.table.as_deref(),
+            },
             base_dir,
+            chain,
+            at,
         ),
         Ok(None) => Err(format!(
             "unknown step: {:?}{}",
@@ -363,6 +380,53 @@ fn check_include_body_step(
             reg.unknown_step_detail(&step.text)
         )),
         Err(e) => Err(e),
+    }
+}
+
+/// What a step carries besides its text.
+#[derive(Clone, Copy)]
+struct Attached<'a> {
+    docstring: Option<&'a str>,
+    table: Option<&'a [Vec<String>]>,
+}
+
+/// A matched step that is not an include: a macro or a template call is
+/// refused a doc string and a table, and followed; a plugin step is its
+/// plugin's own to check, and a built-in has nothing more to check.
+fn check_target(
+    reg: &Registry,
+    target: &StepTarget,
+    caps: &[String],
+    attached: Attached<'_>,
+    base_dir: &Path,
+    chain: &mut Chain,
+    at: String,
+) -> Result<(), String> {
+    if let Some(what) = target.call_kind() {
+        if attached.docstring.is_some() {
+            return Err(format!("{what} calls do not support a docstring"));
+        }
+        if attached.table.is_some() {
+            return Err(format!("{what} calls do not support a table"));
+        }
+    }
+    match *target {
+        StepTarget::Macro(index) => {
+            reg.walk_macro(index, chain, at.clone())?;
+            for template in reg.templates_called_by(index) {
+                templates::check_template_call(template, reg, chain, at.clone())?;
+            }
+            Ok(())
+        }
+        StepTarget::Template(index) => templates::check_template_call(index, reg, chain, at),
+        StepTarget::Builtin { .. } | StepTarget::Plugin { .. } => check_plugin_step(
+            reg,
+            target,
+            caps,
+            attached.docstring,
+            attached.table,
+            base_dir,
+        ),
     }
 }
 

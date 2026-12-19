@@ -5,6 +5,7 @@ mod kind;
 mod macro_check;
 pub mod plugin;
 mod suggest;
+mod template_check;
 pub mod vars;
 
 pub use kind::{OptionsSource, StepDef, StepKind};
@@ -13,6 +14,7 @@ use crate::failure::StepError;
 use crate::macros::{MacroCatalog, MacroDef};
 use crate::options::{OptionsLayer, PollingOptionsLayer};
 use crate::polling::{AttemptError, AttemptResult};
+use crate::templates::{TemplateCatalog, TemplateDef};
 use crate::world::World;
 use kind::{action, assertion, negative_assertion, utility};
 use regex::Regex;
@@ -294,6 +296,8 @@ pub enum StepTarget {
         kind: StepKind,
     },
     Macro(usize),
+    /// A scenario of a template file, called by its name.
+    Template(usize),
     /// A step served over FFI. It never becomes a `StepId`, which is what
     /// keeps `dispatch`'s exhaustive match (invariant 4) meaningful.
     Plugin {
@@ -375,6 +379,7 @@ impl Entry {
 pub struct Registry {
     entries: Vec<Entry>,
     macros: Vec<MacroDef>,
+    templates: TemplateCatalog,
     plugins: Option<std::sync::Arc<crate::plugin::Plugins>>,
 }
 
@@ -405,8 +410,27 @@ impl Registry {
     /// registry yet is indistinguishable from a typo. `plugins` is the handle a
     /// plugin step's spec is asked through at resolve, dispatch and validation
     /// time, macro bodies included.
+    #[cfg(test)]
     pub fn with_macros_and_plugins(
         catalog: MacroCatalog,
+        plugin_steps: &[(usize, usize, crate::plugin::Declared, StepKind, bool)],
+        plugin_groups: &[String],
+        plugins: Option<std::sync::Arc<crate::plugin::Plugins>>,
+    ) -> Result<Self, String> {
+        Self::with_catalogs(
+            catalog,
+            TemplateCatalog::default(),
+            plugin_steps,
+            plugin_groups,
+            plugins,
+        )
+    }
+
+    /// `with_macros_and_plugins` and the step templates, which are registered
+    /// before the macros are validated so a macro body may call one.
+    pub fn with_catalogs(
+        catalog: MacroCatalog,
+        templates: TemplateCatalog,
         plugin_steps: &[(usize, usize, crate::plugin::Declared, StepKind, bool)],
         plugin_groups: &[String],
         plugins: Option<std::sync::Arc<crate::plugin::Plugins>>,
@@ -425,9 +449,16 @@ impl Registry {
                 &definition.compiled,
             ));
         }
+        for (index, definition) in templates.definitions.iter().enumerate() {
+            entries.push(Entry::compiled(
+                StepTarget::Template(index),
+                &definition.compiled,
+            ));
+        }
         let mut registry = Self {
             entries,
             macros: catalog.definitions,
+            templates,
             plugins,
         };
         let mut expressions = Vec::new();
@@ -456,6 +487,7 @@ impl Registry {
         }
         registry.add_use_group_step(&words)?;
         registry.check_plugin_conflicts(&expressions)?;
+        registry.check_template_conflicts(&expressions)?;
         registry.validate_macros()?;
         Ok(registry)
     }
@@ -600,6 +632,15 @@ impl Registry {
 
     pub fn macro_def(&self, index: usize) -> &MacroDef {
         &self.macros[index]
+    }
+
+    pub fn template_def(&self, index: usize) -> &TemplateDef {
+        &self.templates.definitions[index]
+    }
+
+    /// The step templates, in the order of their files and lines.
+    pub fn templates(&self) -> &TemplateCatalog {
+        &self.templates
     }
 
     /// Registers one pattern a plugin declared. Called at startup, before the

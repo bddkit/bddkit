@@ -12,6 +12,15 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+/// The one flag of the step templates, flattened into every command that reads
+/// them: `run`, `doctor`, `list`, `list-all` and `steps list`.
+#[derive(Args, Default, Clone)]
+pub struct TemplatesArgs {
+    /// Directories of step template files, replacing the config's `templates` (comma-separated) [default: $BDDKIT_TEMPLATES]
+    #[arg(long = "templates", value_delimiter = ',')]
+    pub templates: Option<Vec<PathBuf>>,
+}
+
 /// The flag layer shared by `run` and `doctor`. `--fail-fast` and `--tag` are
 /// `run`'s alone and are laid over the result by the caller.
 #[derive(Args, Default)]
@@ -25,6 +34,8 @@ pub struct SettingsArgs {
     /// Directories of macro YAML files, replacing the config's `macro_paths` (comma-separated) [default: $BDDKIT_MACRO_PATHS]
     #[arg(long = "macro-paths", value_delimiter = ',')]
     pub macro_paths: Option<Vec<PathBuf>>,
+    #[command(flatten)]
+    pub templates: TemplatesArgs,
     /// The API a scenario starts on; an alias of `--default api=<name>` [default: $BDDKIT_DEFAULT_API, else the config's `default_api`]
     #[arg(long = "default-api")]
     pub default_api: Option<String>,
@@ -51,6 +62,7 @@ pub struct Overrides {
     pub concurrency: Option<usize>,
     pub paths: Option<Vec<PathBuf>>,
     pub macro_paths: Option<Vec<PathBuf>>,
+    pub templates: Option<Vec<PathBuf>>,
     /// Group to instance name, from `--default`, its three older spellings and
     /// `BDDKIT_DEFAULT_<GROUP>`.
     pub defaults: BTreeMap<String, String>,
@@ -140,6 +152,11 @@ pub fn resolve(
             .macro_paths
             .clone()
             .or_else(|| list("BDDKIT_MACRO_PATHS").map(paths)),
+        templates: args
+            .templates
+            .templates
+            .clone()
+            .or_else(|| list("BDDKIT_TEMPLATES").map(paths)),
         defaults,
         polling_timeout_secs: num(
             args.polling_timeout_secs,
@@ -184,6 +201,9 @@ impl Config {
         }
         if let Some(v) = &o.macro_paths {
             self.macro_paths.clone_from(v);
+        }
+        if let Some(v) = &o.templates {
+            self.templates.clone_from(v);
         }
         for (group, name) in &o.defaults {
             self.set_default(group, name).with_context(|| {
@@ -267,6 +287,29 @@ mod tests {
         assert_eq!(got.tags, Some(vec!["smoke".into(), "api".into()]));
         assert_eq!(got.fail_fast, Some(true));
         assert_eq!(got.paths, Some(vec!["a".into(), "b".into()]));
+    }
+
+    #[test]
+    fn templates_follow_flag_then_environment_then_config_and_replace_the_list() {
+        let flag = SettingsArgs {
+            templates: TemplatesArgs {
+                templates: Some(vec!["from-flag".into()]),
+            },
+            ..Default::default()
+        };
+        let got = resolve(&flag, &[], &env(&[("BDDKIT_TEMPLATES", "x")])).unwrap();
+        assert_eq!(got.templates, Some(vec!["from-flag".into()]));
+        let got = resolve(
+            &SettingsArgs::default(),
+            &[],
+            &env(&[("BDDKIT_TEMPLATES", "a, b")]),
+        )
+        .unwrap();
+        assert_eq!(got.templates, Some(vec!["a".into(), "b".into()]));
+        let mut cfg = config();
+        cfg.templates = vec!["from-config".into()];
+        cfg.apply(&got).unwrap();
+        assert_eq!(cfg.templates, [PathBuf::from("a"), PathBuf::from("b")]);
     }
 
     #[test]

@@ -28,6 +28,8 @@ pub struct ListArgs {
     tags: Vec<String>,
     #[command(flatten)]
     env: config::EnvArgs,
+    #[command(flatten)]
+    templates: settings::TemplatesArgs,
     /// Machine-readable output, with the field names of the event stream
     #[arg(long)]
     json: bool,
@@ -67,6 +69,7 @@ fn build(args: &ListArgs) -> Result<Value> {
         &resolved.path,
         &args.tags,
         &args.env,
+        &args.templates,
         &args.paths,
         &args.privacy,
         &mut Vec::new(),
@@ -89,6 +92,7 @@ fn list_files(
     config_path: &Path,
     tags: &[String],
     env: &config::EnvArgs,
+    templates: &settings::TemplatesArgs,
     paths: &[PathBuf],
     privacy_args: &crate::PrivacyArgs,
     notices: &mut Vec<String>,
@@ -102,6 +106,7 @@ fn list_files(
     if !tags.is_empty() {
         overrides.tags = Some(tags.to_vec());
     }
+    overrides.templates = templates.templates.clone().or(overrides.templates);
     cfg.apply(&overrides)?;
     let privacy = privacy::Privacy::from_sources(
         Some(&cfg.privacy),
@@ -124,8 +129,19 @@ fn list_files(
     } else {
         paths
     };
-    let loaded = crate::select::select_listed(selected, !paths.is_empty(), &filter)?
+    let mut loaded = crate::select::select_listed(selected, !paths.is_empty(), &filter)?
         .map_err(anyhow::Error::msg)?;
+    // A template file is never a test: hidden unless a typed path names it.
+    if paths.is_empty() {
+        let templates = crate::templates::files(&cfg.templates);
+        loaded.retain(|selected| {
+            let path = match selected {
+                Selected::File(lf) => &lf.path,
+                Selected::Unparsed(broken) => &broken.path,
+            };
+            !templates.contains(&std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+        });
+    }
 
     let files = loaded.iter().filter_map(|selected| match selected {
         Selected::File(lf) => Some(lf),
@@ -190,6 +206,8 @@ pub struct ListAllArgs {
     tags: Vec<String>,
     #[command(flatten)]
     env: config::EnvArgs,
+    #[command(flatten)]
+    templates: settings::TemplatesArgs,
     /// Machine-readable output: `{"bddkit": …, "configs": […]}`, always an array
     #[arg(long)]
     json: bool,
@@ -231,7 +249,15 @@ fn list_one(path: &Path, args: &ListAllArgs, notices: &mut Vec<String>) -> Value
     if let Some(message) = not_a_suite(path) {
         return json!({"config": name, "error": {"kind": "not_a_suite", "message": message}});
     }
-    match list_files(path, &args.tags, &args.env, &[], &args.privacy, notices) {
+    match list_files(
+        path,
+        &args.tags,
+        &args.env,
+        &args.templates,
+        &[],
+        &args.privacy,
+        notices,
+    ) {
         Ok(files) => json!({"config": name, "selection": selection, "files": files}),
         Err(error) => {
             let message = privacy::mask_text(&format!("{error:#}"));

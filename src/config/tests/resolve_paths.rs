@@ -17,6 +17,12 @@ fn config_paths_resolve_against_the_config_folder() {
 }
 
 #[test]
+fn config_templates_resolve_against_the_config_folder() {
+    let c = resolved(Path::new("module"), "paths: [f]\ntemplates: [steps]\n");
+    assert_eq!(c.templates, vec![PathBuf::from("module/steps")]);
+}
+
+#[test]
 fn config_macro_paths_resolve_against_the_config_folder() {
     let c = resolved(Path::new("module"), "paths: [f]\nmacro_paths: [macros]\n");
     assert_eq!(c.macro_paths, vec![PathBuf::from("module/macros")]);

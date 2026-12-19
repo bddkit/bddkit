@@ -1,0 +1,135 @@
+//! A call of a step template: the scenario's Background and steps run in a
+//! fresh variable scope, plugin state is shared both ways, and only what the
+//! scenario's `@exports` names comes back, with its secret mark.
+
+use super::{IncludeSite, debug_exports, run_included_steps};
+use crate::failure::StepError;
+use crate::feature::ExpandedStep;
+use crate::steps::{Args, Registry};
+use crate::unique::Generator;
+use crate::vars::VarStack;
+use crate::world::World;
+use std::future::Future;
+use std::pin::Pin;
+
+/// Where a template is called from: the step, the file it is written in, and
+/// the nesting so far.
+#[derive(Clone, Copy)]
+pub(super) struct Call<'a> {
+    pub(super) caller: &'a ExpandedStep,
+    pub(super) source: &'a std::path::Path,
+    pub(super) generator: &'a Generator,
+    pub(super) depth: usize,
+}
+
+impl<'a> Call<'a> {
+    pub(super) fn new(
+        caller: &'a ExpandedStep,
+        source: &'a std::path::Path,
+        generator: &'a Generator,
+        depth: usize,
+    ) -> Self {
+        Self {
+            caller,
+            source,
+            generator,
+            depth,
+        }
+    }
+}
+
+pub(super) fn run_template<'a>(
+    world: &'a mut World,
+    reg: &'a Registry,
+    call: Call<'a>,
+    index: usize,
+    args: Args,
+) -> Pin<Box<dyn Future<Output = Result<(), StepError>> + Send + 'a>> {
+    Box::pin(async move {
+        let Call {
+            caller,
+            source,
+            generator,
+            depth,
+        } = call;
+        let definition = reg.template_def(index);
+        let mut fresh = VarStack::new();
+        fresh.set_redactor(world.vars.redactor());
+        let saved = std::mem::replace(&mut world.vars, fresh);
+        // An untyped `{name}` of the template's name is bound as a variable;
+        // types, `secret` and `<<name>>` rules are the parameters task (#366).
+        for (param, value) in definition.compiled.params.iter().zip(args.caps) {
+            world.vars.set(&param.name, value);
+            if param.ty.secret {
+                world.vars.mark_secret(&param.name);
+            }
+        }
+        if world.debug {
+            debug_eprintln!(
+                world,
+                "template {:?}",
+                reg.display_text(&caller.text, &world.redactor)
+            );
+        }
+        let expanded = definition.body();
+        let background = definition.background();
+        let annotations =
+            crate::annotate::scenario(definition.feature(), definition.scenario(), &expanded, reg);
+        let run_result = run_included_steps(
+            world,
+            reg,
+            IncludeSite {
+                caller,
+                caller_source: source,
+                resolved: &definition.file,
+            },
+            annotations.execution(background.iter().chain(expanded.steps.iter())),
+            generator,
+            depth,
+        )
+        .await;
+        let exported = if run_result.is_ok() {
+            exports(world, &definition.exports, &definition.step)
+        } else {
+            Ok(Vec::new())
+        };
+        world.vars = saved;
+        run_result?;
+        let exported = exported?;
+        debug_exports(world, exported.iter().map(|(k, v, _)| (k, v.as_str())));
+        for (name, value, secret) in exported {
+            world.vars.set(&name, value);
+            if secret {
+                world.vars.mark_secret(&name);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// What `@exports(a,b,*)` names, as `(name, value, secret)`. A name that is
+/// not set is an error; a glob takes every variable with that prefix.
+fn exports(
+    world: &World,
+    names: &[String],
+    template: &str,
+) -> Result<Vec<(String, String, bool)>, StepError> {
+    let mut out = Vec::new();
+    for name in names {
+        if let Some(prefix) = name.strip_suffix('*') {
+            for (key, value) in world.vars.all_vars() {
+                if key.starts_with(prefix) {
+                    let secret = world.vars.is_secret(&key);
+                    out.push((key, value, secret));
+                }
+            }
+        } else if let Some(value) = world.vars.get(name) {
+            out.push((name.clone(), value.to_string(), world.vars.is_secret(name)));
+        } else {
+            return Err(StepError::input(format!(
+                "template {template:?}: declared export {name:?}, but the variable is not set"
+            )));
+        }
+    }
+    Ok(out)
+}
