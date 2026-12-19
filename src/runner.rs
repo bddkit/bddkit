@@ -9,6 +9,8 @@ use crate::report::render_file;
 use crate::report::{FileResult, ScenarioResult, StepResult, StepStatus};
 use crate::steps::{Args, OptionsSource, Registry, StepId, StepKind, StepTarget, dispatch};
 mod end_hooks;
+mod include_load;
+use include_load::{LoadedInclude, load_if_include};
 mod plugin_step;
 pub mod requires;
 mod results;
@@ -135,12 +137,14 @@ struct Resolved {
     caps: Vec<String>,
     args: Option<Args>,
     vars: Vec<Value>,
+    include: Option<Result<LoadedInclude, String>>,
 }
 
 fn resolve(
     world: &World,
     reg: &Registry,
     step: &ExpandedStep,
+    source: &std::path::Path,
     generator: &Generator,
     depth: usize,
 ) -> Result<Resolved, String> {
@@ -158,13 +162,7 @@ fn resolve(
             return Err("macro nesting exceeds 16".into());
         }
     }
-    let is_include = matches!(
-        target,
-        StepTarget::Builtin {
-            id: StepId::Include | StepId::IncludeScenario,
-            ..
-        }
-    );
+    let include = load_if_include(target, &caps, source);
     // A plugin step may ask for its doc string untouched: a script is code,
     // and a value spliced into code can change what the code is.
     let raw_docstring = matches!(
@@ -172,7 +170,8 @@ fn resolve(
         StepTarget::Plugin { lib, step, .. }
             if reg.plugin_step(lib, step).is_some_and(|spec| spec.raw_docstring)
     );
-    let interpolated = (!is_include)
+    let interpolated = include
+        .is_none()
         .then(|| {
             prepare(
                 step,
@@ -191,6 +190,7 @@ fn resolve(
         caps,
         args,
         vars: vars.unwrap_or_default(),
+        include,
     })
 }
 
@@ -209,7 +209,7 @@ fn execute_step<'a>(
     Box::pin(async move {
         let started = Instant::now();
         let warned = world.warnings.len();
-        let mut resolved = resolve(world, reg, step, generator, depth);
+        let mut resolved = resolve(world, reg, step, source, generator, depth);
         let vars = resolved
             .as_mut()
             .map(|r| std::mem::take(&mut r.vars))
@@ -230,7 +230,7 @@ fn execute_step<'a>(
             origin,
             source,
             vars,
-            target,
+            resolved.as_ref().ok().map(|r| r.matched(reg)),
         );
         let result = match resolved {
             Ok(resolved) => run_step(world, reg, step, source, generator, depth, resolved).await,
@@ -260,12 +260,18 @@ async fn run_step(
     resolved: Resolved,
 ) -> Result<(), StepError> {
     let Resolved {
-        target, caps, args, ..
+        target,
+        caps,
+        args,
+        include,
+        ..
     } = resolved;
     match target {
         StepTarget::Builtin { id, kind } => {
             if matches!(id, StepId::Include | StepId::IncludeScenario) {
-                return run_include(world, reg, step, id, caps, source, generator, depth).await;
+                let loaded = include.unwrap_or_else(|| unreachable!("resolve loads every include"));
+                return run_include(world, reg, step, id, caps, loaded, source, generator, depth)
+                    .await;
             }
             let Some(args) = args else {
                 unreachable!("resolve interpolates every step but an include");
@@ -437,6 +443,7 @@ fn run_include<'a>(
     caller_step: &'a ExpandedStep,
     id: StepId,
     caps: Vec<String>,
+    loaded: Result<LoadedInclude, String>,
     source: &'a std::path::Path,
     generator: &'a Generator,
     depth: usize,
@@ -463,16 +470,9 @@ fn run_include<'a>(
         };
         let prefix = (!prefix_raw.is_empty()).then_some(prefix_raw);
 
-        let base_dir = source.parent().map_or_else(
-            || std::path::PathBuf::from("."),
-            std::path::Path::to_path_buf,
-        );
-
-        crate::include::check_literal(path_literal).map_err(StepError::input)?;
-        let resolved =
-            crate::include::resolve(path_literal, &base_dir).map_err(StepError::input)?;
-        let included =
-            crate::feature::load(&resolved).map_err(|e| StepError::input(e.to_string()))?;
+        let LoadedInclude {
+            resolved, included, ..
+        } = loaded.map_err(StepError::input)?;
         let ScenarioRef { scenario, rule } =
             crate::include::select_scenario(&included, scenario_name).map_err(StepError::input)?;
         let exports = crate::feature::exports_of(&included, scenario).map_err(StepError::input)?;
