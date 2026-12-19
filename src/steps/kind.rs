@@ -42,7 +42,16 @@ impl StepTarget {
         match self {
             Self::Builtin { id, .. } => BUILTIN_STEPS.iter().any(|d| d.id == id && d.utility),
             Self::Plugin { utility, .. } => utility,
-            Self::Macro(_) => false,
+            Self::Macro(_) | Self::Template(_) => false,
+        }
+    }
+
+    /// `macro` or `template` for a step that is a call into a body of steps.
+    pub fn call_kind(self) -> Option<&'static str> {
+        match self {
+            Self::Macro(_) => Some("macro"),
+            Self::Template(_) => Some("template"),
+            Self::Builtin { .. } | Self::Plugin { .. } => None,
         }
     }
 
@@ -51,6 +60,7 @@ impl StepTarget {
     pub fn own_kind(self) -> Option<StepKind> {
         match self {
             Self::Macro(_)
+            | Self::Template(_)
             | Self::Builtin {
                 id: StepId::Include | StepId::IncludeScenario,
                 ..

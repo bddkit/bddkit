@@ -17,10 +17,14 @@ pub fn is_include(id: StepId) -> bool {
     matches!(id, StepId::Include | StepId::IncludeScenario)
 }
 
+/// A kind of call and the test that spots it on a chain.
+type Probe = (&'static str, fn(&Node) -> bool);
+
 /// What a call reaches: a macro of the registry or one scenario of a file.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node {
     Macro(usize),
+    Template(usize),
     Include(PathBuf, String),
 }
 
@@ -50,23 +54,36 @@ pub struct Chain {
     /// can change with the row that calls it.
     heights: std::collections::HashMap<usize, usize>,
     refused: bool,
+    /// Every template that was entered, in any order.
+    reached: std::collections::BTreeSet<usize>,
 }
 
 impl Chain {
     /// Opens a call. A node already on the chain is a cycle; this is checked
     /// before the depth, so a cycle is never reported as a nesting error.
     pub fn enter(&mut self, node: Node, label: String, at: String) -> Result<(), String> {
+        if let Node::Template(index) = node {
+            self.reached.insert(index);
+        }
         let repeats = self.hops.iter().position(|hop| hop.node == node);
         self.hops.push(Hop { node, label, at });
         self.deepest = self.deepest.max(self.hops.len());
         if let Some(start) = repeats {
             let hops = &self.hops[start..];
-            let kind = if hops.iter().all(|hop| matches!(hop.node, Node::Macro(_))) {
-                "macros"
-            } else if hops.iter().all(|hop| matches!(hop.node, Node::Include(..))) {
-                "includes"
-            } else {
-                "macros and includes"
+            let probes: [Probe; 3] = [
+                ("templates", |n| matches!(n, Node::Template(_))),
+                ("macros", |n| matches!(n, Node::Macro(_))),
+                ("includes", |n| matches!(n, Node::Include(..))),
+            ];
+            let kinds: Vec<&str> = probes
+                .into_iter()
+                .filter(|(_, is)| hops.iter().any(|hop| is(&hop.node)))
+                .map(|(name, _)| name)
+                .collect();
+            let kind = match kinds.as_slice() {
+                [only] => (*only).to_string(),
+                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+                [] => unreachable!("a repeated node matches one of the kinds"),
             };
             self.refused = true;
             return Err(format!("cycle in {kind}: {}", render(hops)));
@@ -79,6 +96,11 @@ impl Chain {
             ));
         }
         Ok(())
+    }
+
+    /// The templates the walk entered.
+    pub fn templates(&self) -> impl Iterator<Item = usize> + '_ {
+        self.reached.iter().copied()
     }
 
     /// Whether the last `enter` or `finish` failed: its message is the chain.

@@ -350,7 +350,7 @@ pub(super) fn registry_or_refusal(
     probe: &mut telemetry::RunProbe,
 ) -> Option<crate::steps::Registry> {
     probe.stage = Some(telemetry::payload::Stage::Steps);
-    match super::build_registry(cfg, plugins) {
+    match build_registry(cfg, plugins) {
         Ok(registry) => Some(registry),
         Err(error) => {
             eprintln!(
@@ -370,4 +370,36 @@ pub(crate) fn print_refusal(error: &anyhow::Error, nothing_happened: &str) {
         "error: {}\n\n{nothing_happened}",
         privacy::mask_text(&format!("{error:#}"))
     );
+}
+
+/// The one piece of startup `run` and `doctor` genuinely share.
+///
+/// `with_catalogs`, not `with_macros` plus a registration loop:
+/// macros are validated after everything is registered, so a macro body may
+/// name a plugin step. Both callers build it before checking any step, which
+/// is what keeps invariant 1 — every step of every selected scenario is
+/// matched before the first request.
+///
+/// Deliberately not a `build_context`: `doctor` needs neither `Apis` nor
+/// `RunContext`, and a shared constructor that builds both for a caller that
+/// wants neither is how an aggregator grows a builder.
+pub(crate) fn build_registry(
+    cfg: &crate::config::Config,
+    plugins: Option<&std::sync::Arc<crate::plugin::Plugins>>,
+) -> std::result::Result<crate::steps::Registry, String> {
+    let plugin_steps = plugins.map(|p| p.steps()).unwrap_or_default();
+    let plugin_groups = plugins.map(|p| p.group_names()).unwrap_or_default();
+    if let Some(error) = crate::templates::overlap(&cfg.templates, &cfg.paths) {
+        return Err(error);
+    }
+    let templates = crate::templates::TemplateCatalog::load(&cfg.templates)?;
+    crate::macros::MacroCatalog::load(&cfg.macro_paths).and_then(|catalog| {
+        crate::steps::Registry::with_catalogs(
+            catalog,
+            templates,
+            &plugin_steps,
+            &plugin_groups,
+            plugins.cloned(),
+        )
+    })
 }

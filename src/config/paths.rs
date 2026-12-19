@@ -2,7 +2,7 @@ use super::Config;
 use std::path::{Component, Path, PathBuf};
 
 impl Config {
-    /// A relative `paths` / `macro_paths` entry written in the file means "next
+    /// A relative `paths` / `macro_paths` / `templates` entry written in the file means "next
     /// to the file", wherever bddkit is started from. Under the working
     /// directory the result stays relative to it, outside it the result is
     /// absolute, so every path bddkit prints is one a tester can paste back.
@@ -13,7 +13,12 @@ impl Config {
         if dir.as_os_str().is_empty() {
             return;
         }
-        for path in self.paths.iter_mut().chain(&mut self.macro_paths) {
+        for path in self
+            .paths
+            .iter_mut()
+            .chain(&mut self.macro_paths)
+            .chain(&mut self.templates)
+        {
             if path.is_relative() {
                 *path = dir.join(&*path);
             }

@@ -1,6 +1,41 @@
-# Macros and includes
+# Step templates, macros and includes
 
-## Writing a macro
+## Step templates
+
+A step template is a Gherkin scenario whose name is a step. A feature file calls it by that name, without a path, with any keyword. The scenarios live in their own folders, listed under `templates` in the config (flag `--templates`, variable `BDDKIT_TEMPLATES`; see [options](configuration/options.md)).
+
+```gherkin
+# steps/auth.feature
+Feature: Auth steps
+
+  Background:
+    Given I use "shop" api
+
+  @exports(buyer_id)
+  Scenario: I am logged in as a buyer
+    Given set variable "buyer_id" to "b-1"
+```
+
+```gherkin
+# features/orders.feature
+Scenario: Buyer sees own orders
+  Given I am logged in as a buyer
+  Then variable "buyer_id" should be equal to "b-1"
+```
+
+In a template file, every scenario is a template and `Feature:` is a title only. A template runs with a fresh set of variables: it sees what its own `Background` sets and nothing from the caller. The `Background` (and the one of the enclosing `Rule:`) runs on every call, before the body. Only the variables named in `@exports(a,b,*)` come back, and a variable that is secret inside stays secret for the caller. Plugin state is shared both ways: the instance a scenario selected, the last response and the rest carry across the call. `@serial`, `@priority`, `@evidence` and user tags on a template do nothing at a call.
+
+The scenario name is a Cucumber Expression, as for macros: `{name}` is an untyped parameter, `{name:type}` a typed one. A parameter is bound to a variable of the same name inside the template. A call takes no doc string and no table.
+
+Templates and tests do not share files. A `templates` folder that is, contains or sits inside a `paths` folder, by real path, is exit 2 before the first request, and a failed `doctor` row. A positional argument of `run` is not a `paths` entry. A `templates` folder that does not exist is not an error: `doctor` marks it with `!`. `list` and `list-all` never show template files.
+
+The names of all templates are checked on every run. A file that does not parse or a name that does not compile is exit 2. So is the same text in two places, or a template that can match a built-in step, a plugin step declared as an expression, a macro or another template; the message names both places. A plugin step declared with a regular expression cannot be compared in advance: an overlap shows as an ambiguous step on the calling line, also before the first request.
+
+The body of a template is checked only when a selected scenario reaches it, through a call, a macro or an include, the same way an included file is. A library of templates for a plugin that is not loaded therefore fails only the suites that call it. `doctor` checks every body: a problem in a reached one is a failed row, in an unreached one a `!` row, `template "…" is called by no scenario in this suite and would fail: …`.
+
+`I include` of a template file is exit 2 with the call line, `call it as: Given <name>`. `I include` of an ordinary feature file from inside a template works as anywhere else, its path relative to the template file. Templates, macros and includes share one limit: a cycle, or a nesting over 16 levels, is exit 2.
+
+## Macros
 
 A macro file is a YAML list of `step:` templates with a `do:` body. A template is a [Cucumber Expression](https://cucumber.io/docs/cucumber/cucumber-expressions/): `(main )` is optional text, `post/article` an alternation, and `\(`, `\/`, `\{`, `\\` mean the character itself. Parameters use a bddkit extension, because Cucumber's own parameters have a type but no name: `{title}` is a named parameter that matches any text, `{n:uint}` restricts it to a type (`uint`, `int`, `float`, `word`, or `method` for an HTTP method), and `{pw:secret}` marks the value as a secret to hide (see Privacy). Whether a typed parameter takes quotes in the `.feature` text is decided by its type, for a parameter written bare: `uint`, `int`, `float`, `word` and `method` accept `5` and `"5"` alike, `text` and `secret` accept only `"…"` (the quotes are added for you), and an untyped `{title}` matches exactly what the template says. Quotes you write into the template are always literal, so `"{n:uint}"` keeps them mandatory. An untyped parameter inside them, `"{title}"`, still matches any text, quotes included, so it can take far more than the quoted value and make two templates conflict: write `"{title:text}"`, which stops at a quote (`bddkit doctor` warns about the untyped form). Because a typed parameter may now also stand without quotes, a template that puts an untyped `"{x}"` before one (`the "{path}" page answers {code:uint}`) can overlap a built-in step that ends in a quoted `any` parameter and is refused at startup; type the quoted one `{path:text}`. The body refers to a parameter as `<<title>>`.
 

@@ -11,6 +11,7 @@ mod features;
 mod stages;
 
 use features::check_features;
+mod templates;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -278,7 +279,7 @@ pub fn check(
     stages::list_plugin_layers(&mut report, dir_env, config_path);
     let (plugins, plugins_failed) = stages::load_plugins(&mut report, config_path, &cfg, dir_env);
 
-    let registry = match crate::build_registry(&cfg, plugins.as_ref()) {
+    let registry = match crate::suite::build_registry(&cfg, plugins.as_ref()) {
         Ok(registry) => {
             report.push("macros", None, Status::Ok, "loaded, no conflict or cycle");
             Some(registry)
@@ -288,7 +289,7 @@ pub fn check(
             None
         }
     };
-    stages::warn_quoted_untyped(&mut report, &cfg.macro_paths);
+    stages::warn_quoted_untyped(&mut report, &cfg.macro_paths, &cfg.templates);
 
     // A registry built without the plugins that failed to load knows none of
     // their steps, so every plugin step in the suite would come back "unknown
@@ -613,6 +614,7 @@ fn written_names(
         };
         let names: Vec<String> = match target {
             StepTarget::Macro(index) => registry.macro_def(index).exports.clone(),
+            StepTarget::Template(index) => registry.template_def(index).exports.clone(),
             StepTarget::Builtin { id, .. } => match id {
                 StepId::SetVariable | StepId::SetVariableGlobal => vec![caps[0].clone()],
                 StepId::ExtractJsonFromVariable
@@ -788,7 +790,7 @@ fn unserved_group(plugins: Option<&crate::plugin::Plugins>, target: &StepTarget)
             let group = plugins.group_of_step(*lib, *step);
             (group, plugins.has_instance(group))
         }
-        StepTarget::Builtin { .. } | StepTarget::Macro(_) => return None,
+        StepTarget::Builtin { .. } | StepTarget::Macro(_) | StepTarget::Template(_) => return None,
     };
     (!served).then(|| {
         format!("this step needs a resource of the \"{group}\" group, and resources.{group} declares none")

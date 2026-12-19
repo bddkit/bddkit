@@ -42,6 +42,9 @@ impl Registry {
                 Some((StepTarget::Macro(target), _)) => {
                     self.walk_macro(target, chain, here.clone())?;
                 }
+                Some((StepTarget::Template(target), _)) => {
+                    self.walk_template(target, chain, here.clone())?;
+                }
                 Some((StepTarget::Builtin { id, .. }, caps)) if is_include(id) => {
                     let scenario = (id == StepId::IncludeScenario).then(|| caps[1].as_str());
                     self.walk_macro_include(definition, &caps[0], scenario, chain)?;
@@ -159,12 +162,19 @@ impl Registry {
                 )
                 .map_err(|e| format!("{e}, in macro {}", at()))
             }
-            Some((StepTarget::Macro(_), _)) if step.docstring.is_some() => Err(format!(
-                "macro call {:?} with a doc string inside macro {} is not supported",
-                step.text,
-                at()
-            )),
-            Some((StepTarget::Builtin { .. } | StepTarget::Macro(_), _)) => Ok(()),
+            Some((StepTarget::Macro(_) | StepTarget::Template(_), _))
+                if step.docstring.is_some() =>
+            {
+                Err(format!(
+                    "call {:?} with a doc string inside macro {} is not supported",
+                    step.text,
+                    at()
+                ))
+            }
+            Some((
+                StepTarget::Builtin { .. } | StepTarget::Macro(_) | StepTarget::Template(_),
+                _,
+            )) => Ok(()),
             None => Err(format!(
                 "unknown step {:?} in macro {}{}",
                 step.text,

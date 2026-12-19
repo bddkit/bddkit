@@ -187,30 +187,61 @@ pub(super) fn load_plugins(
 /// Reads the catalog itself rather than the registry's, because there is no
 /// registry when two macros conflict, the case the warning is for. A catalog
 /// that does not load is already the failed `macros` row.
-pub(super) fn warn_quoted_untyped(report: &mut Report, macro_paths: &[PathBuf]) {
-    let Ok(catalog) = crate::macros::MacroCatalog::load(macro_paths) else {
-        return;
-    };
-    for definition in &catalog.definitions {
-        let template = &definition.step;
-        let target = format!(
-            "{}:{}",
-            crate::feature::display_path(&definition.source),
-            definition.line
-        );
-        for param in &definition.compiled.params {
-            let name = &param.name;
-            // Only the untyped spelling is `{name}`. An even number of quotes
-            // before it means the first quote opens a literal, not closes one.
-            let quoted = template
-                .match_indices(&format!("\"{{{name}}}\""))
-                .any(|(at, _)| template[..at].matches('"').count().is_multiple_of(2));
-            if quoted {
-                let detail = format!(
-                    "{template}\nparameter {{{name}}} has no type and can match across quotes: declare it \"{{{name}:text}}\""
-                );
-                report.push("macros", Some(&target), Status::Warning, &detail);
-            }
+pub(super) fn warn_quoted_untyped(
+    report: &mut Report,
+    macro_paths: &[PathBuf],
+    template_paths: &[PathBuf],
+) {
+    if let Ok(catalog) = crate::macros::MacroCatalog::load(macro_paths) {
+        for definition in &catalog.definitions {
+            let target = format!(
+                "{}:{}",
+                crate::feature::display_path(&definition.source),
+                definition.line
+            );
+            warn_params(
+                report,
+                "macros",
+                &definition.step,
+                &target,
+                &definition.compiled,
+            );
+        }
+    }
+    // A template catalog that does not load is the failed `macros` row.
+    if let Ok(catalog) = crate::templates::TemplateCatalog::load(template_paths) {
+        for definition in &catalog.definitions {
+            let target = crate::templates::TemplateCatalog::site(definition);
+            warn_params(
+                report,
+                "templates",
+                &definition.step,
+                &target,
+                &definition.compiled,
+            );
+        }
+    }
+}
+
+fn warn_params(
+    report: &mut Report,
+    stage: &str,
+    template: &str,
+    target: &str,
+    compiled: &crate::steps::expression::Compiled,
+) {
+    for param in &compiled.params {
+        let name = &param.name;
+        // Only the untyped spelling is `{name}`. An even number of quotes
+        // before it means the first quote opens a literal, not closes one.
+        let quoted = template
+            .match_indices(&format!("\"{{{name}}}\""))
+            .any(|(at, _)| template[..at].matches('"').count().is_multiple_of(2));
+        if quoted {
+            let detail = format!(
+                "{template}\nparameter {{{name}}} has no type and can match across quotes: declare it \"{{{name}:text}}\""
+            );
+            report.push(stage, Some(target), Status::Warning, &detail);
         }
     }
 }

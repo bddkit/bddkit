@@ -1,0 +1,6 @@
+# A suite whose test calls a template that exports a secret, then fails on
+# purpose; `templates` is a folder of its own, never inside `paths`.
+paths: [features]
+templates: [steps]
+resources:
+  api: {}
