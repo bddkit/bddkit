@@ -21,3 +21,15 @@ Feature: the stream says what a step is and how often it was polled
     When I run the command "${BDDKIT_BIN:-target/debug/bddkit} steps list --no-config --json | jq -r -f selftest/fixtures/utility/steps.jq | tr '\n' '|'"
     Then the command output contains "I true|"
     And the command output contains "variable false|"
+
+  Scenario: a step the exec plugin declares utility is marked in the stream and the other is not
+    When I run the command "rm -rf selftest/out && mkdir -p selftest/out && ${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/plugin_utility/bddkit.yaml --events selftest/out/events.ndjson"
+    Then the command exit code is 0
+    When I run the command "jq -r -f selftest/fixtures/plugin_utility/utility.jq selftest/out/events.ndjson | tr '\n' '|'"
+    Then the command output contains "the command environment|"
+    And the command output does not contain "I run"
+
+  Scenario: steps list says which exec steps are utility
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} steps list --json --config selftest/fixtures/plugin_utility/bddkit.yaml | jq -r -f selftest/fixtures/plugin_utility/steps.jq | tr '\n' '|'"
+    Then the command output contains "the command environment true|"
+    And the command output contains "I run the false|"

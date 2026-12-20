@@ -35,6 +35,7 @@ cargo build
 | `fixtures/masking/` | a project whose eight scenarios fail on purpose, with a config per variation (default, `words_only`, a committed `reveal`) |
 | `fixtures/polling/` | a project with one eventual assertion that times out, and the jq filter that prints the `attempt` of each evidence event |
 | `fixtures/annotations/` | a project with one scenario that fails halfway, and the jq filters (`order`, `numbers`, `comments`, `description`) that put its stream on one line |
+| `fixtures/plugin_utility/` | a project that runs one `exec` step marked `utility` and one that is not, and the jq filters that read the mark from the stream and from `steps list --json` (needs `exec` 0.5.0 or later) |
 | `fixtures/requires/` | a project with one scenario whose `@requires` is not met and one that runs |
 | `out/` | what the nested run wrote; git-ignored |
 
