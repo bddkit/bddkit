@@ -21,6 +21,28 @@ pub struct TemplatesArgs {
     pub templates: Option<Vec<PathBuf>>,
 }
 
+/// The config at `path` with the environment layer and the flags that `list`
+/// and `steps list` share laid over it: `--tag`, `--templates` and their variables.
+pub fn load_listed(
+    path: &std::path::Path,
+    env: &crate::config::EnvArgs,
+    templates: &TemplatesArgs,
+    tags: &[String],
+) -> Result<Config> {
+    let mut cfg = crate::config::load(path, env)?;
+    let mut overrides = resolve(
+        &SettingsArgs::default(),
+        &cfg.all_group_names(),
+        &crate::privacy::process_env,
+    )?;
+    if !tags.is_empty() {
+        overrides.tags = Some(tags.to_vec());
+    }
+    overrides.templates = templates.templates.clone().or(overrides.templates);
+    cfg.apply(&overrides)?;
+    Ok(cfg)
+}
+
 /// The flag layer shared by `run` and `doctor`. `--fail-fast` and `--tag` are
 /// `run`'s alone and are laid over the result by the caller.
 #[derive(Args, Default)]

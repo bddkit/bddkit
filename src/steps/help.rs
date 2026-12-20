@@ -60,6 +60,31 @@ pub struct StepRow {
     /// declares `reads` or `writes` but no `sets_vars`.
     pub sets_vars: Option<Vec<String>>,
     pub description: Option<String>,
+    /// Where the step is defined: `builtin`, `plugin`, `template` or `macro`.
+    pub source: &'static str,
+    /// Where a template or a macro is written; `None` for a step of the binary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    /// A template's or a macro's parameters, with their types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<Vec<ParamRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exports: Option<Vec<String>>,
+    /// A template's own `@requires` tags, as `env:NAME` or `cmd:NAME`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Vec<String>>,
+    /// The variable a template's `@docstring(<name>)` takes the caller's doc string into.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub docstring: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ParamRow {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: &'static str,
 }
 
 impl StepRow {
@@ -85,7 +110,116 @@ impl StepRow {
             utility,
             sets_vars,
             description,
+            source: "builtin",
+            file: None,
+            line: None,
+            params: None,
+            exports: None,
+            requires: None,
+            docstring: None,
         }
+    }
+}
+
+/// The templates and macros of a suite.
+pub fn catalog_rows(cfg: &crate::config::Config) -> anyhow::Result<Vec<StepRow>> {
+    let mut rows = template_rows(
+        &crate::templates::TemplateCatalog::load(&cfg.templates).map_err(anyhow::Error::msg)?,
+    );
+    rows.extend(macro_rows(
+        &crate::macros::MacroCatalog::load(&cfg.macro_paths).map_err(anyhow::Error::msg)?,
+    ));
+    Ok(rows)
+}
+
+/// One row per template, called like a step. The description is the first line
+/// of the free text under `Scenario:`.
+pub fn template_rows(catalog: &crate::templates::TemplateCatalog) -> Vec<StepRow> {
+    catalog
+        .definitions
+        .iter()
+        .map(|def| {
+            let sc = def.scenario();
+            let description = def
+                .feature()
+                .description(def.line)
+                .and_then(|text| text.lines().map(str::trim).find(|line| !line.is_empty()))
+                .map(str::to_string);
+            let requires = def
+                .feature()
+                .effective_tags(sc, None)
+                .into_iter()
+                .filter_map(|(tag, _)| crate::runner::requires::declared(tag))
+                .collect();
+            let mut row = call_row(
+                "templates",
+                "template",
+                &def.compiled,
+                description,
+                &def.file,
+                def.line,
+                &def.exports,
+            );
+            row.requires = Some(requires);
+            row.docstring.clone_from(&def.docstring);
+            row
+        })
+        .collect()
+}
+
+/// One row per macro; a macro has no description and no tags.
+pub fn macro_rows(catalog: &crate::macros::MacroCatalog) -> Vec<StepRow> {
+    catalog
+        .definitions
+        .iter()
+        .map(|def| {
+            call_row(
+                "macros",
+                "macro",
+                &def.compiled,
+                None,
+                &def.source,
+                def.line,
+                &def.exports,
+            )
+        })
+        .collect()
+}
+
+fn call_row(
+    group: &str,
+    source: &'static str,
+    compiled: &crate::steps::expression::Compiled,
+    description: Option<String>,
+    file: &std::path::Path,
+    line: usize,
+    exports: &[String],
+) -> StepRow {
+    StepRow {
+        group: group.to_string(),
+        template: compiled.template.clone(),
+        pattern: compiled.regex.as_str().to_string(),
+        kind: "call",
+        negative: false,
+        utility: false,
+        sets_vars: None,
+        description,
+        source,
+        file: Some(crate::feature::display_path(file)),
+        line: Some(line),
+        params: Some(
+            compiled
+                .params
+                .iter()
+                .map(|p| ParamRow {
+                    name: p.name.clone(),
+                    ty: p.ty.name,
+                })
+                .collect(),
+        ),
+        exports: Some(exports.to_vec()),
+        requires: None,
+        docstring: None,
     }
 }
 
@@ -119,6 +253,9 @@ pub fn plugin_rows(
     groups: &[String],
     overlay: &BTreeMap<String, String>,
 ) -> Vec<StepRow> {
+    for row in &mut rows {
+        row.source = "plugin";
+    }
     for group in groups {
         // `regex::escape`, exactly as `Registry::add_use_group_step` does it: a
         // group named `widget.beta` must list the pattern that actually runs,
@@ -146,6 +283,13 @@ pub fn plugin_rows(
             negative: false,
             utility: false,
             sets_vars: None,
+            source: "plugin",
+            file: None,
+            line: None,
+            params: None,
+            exports: None,
+            requires: None,
+            docstring: None,
         });
     }
     rows
@@ -178,6 +322,9 @@ pub fn render(rows: &[StepRow], verbose: bool) -> String {
         for row in rows {
             out.push_str("  ");
             out.push_str(&row.template);
+            if let (Some(file), Some(line)) = (&row.file, row.line) {
+                out.push_str(&format!("  {file}:{line}"));
+            }
             // Only a negative row is marked: the text form is read by agents,
             // where every character costs.
             if row.negative {

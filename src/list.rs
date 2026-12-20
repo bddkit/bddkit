@@ -97,17 +97,7 @@ fn list_files(
     privacy_args: &crate::PrivacyArgs,
     notices: &mut Vec<String>,
 ) -> Result<Vec<Value>> {
-    let mut cfg = config::load(config_path, env)?;
-    let mut overrides = settings::resolve(
-        &settings::SettingsArgs::default(),
-        &cfg.all_group_names(),
-        &privacy::process_env,
-    )?;
-    if !tags.is_empty() {
-        overrides.tags = Some(tags.to_vec());
-    }
-    overrides.templates = templates.templates.clone().or(overrides.templates);
-    cfg.apply(&overrides)?;
+    let cfg = settings::load_listed(config_path, env, templates, tags)?;
     let privacy = privacy::Privacy::from_sources(
         Some(&cfg.privacy),
         &privacy::process_env,
