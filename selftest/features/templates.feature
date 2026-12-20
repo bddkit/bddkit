@@ -15,3 +15,12 @@ Feature: a step template keeps a secret masked in the caller's output
     Then the command exit code is 2
     And the command error output contains "overlap"
     And the command error output contains "run not started"
+
+  Scenario: a secret cell of a template run on its own is *** in the row name and the failure
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/templates/bddkit.yaml selftest/fixtures/templates/steps/standalone.feature"
+    Then the command exit code is 1
+    And the command output does not contain "standalone-secret-91"
+
+  Scenario: the row name of a template run on its own shows the secret cell as ***
+    When I run the command "(${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/templates/bddkit.yaml selftest/fixtures/templates/steps/standalone.feature || true) | grep -q 'I sign up with password .\*\*\*.'"
+    Then the command exit code is 0

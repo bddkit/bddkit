@@ -4,6 +4,7 @@
 
 use super::call_graph::Chain;
 use super::{Problem, check_include_body_step, display_path};
+use crate::feature::{LoadedFeature, TagFilter};
 use crate::steps::Registry;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -75,4 +76,74 @@ pub(super) fn settle(
             reached.extend(walk.templates());
         }
     }
+}
+
+/// The rows of a template file run on its own: the `Examples` columns are
+/// exactly the parameters, and a cell that is not a whole `<<…>>` slot is of
+/// its parameter's type, the way a call's literal is. A whole slot is checked
+/// when it is bound.
+pub(super) fn check_rows(lf: &LoadedFeature, filter: &TagFilter) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    let mut problem = |line: usize, message: String| {
+        problems.push(Problem {
+            file: lf.path.clone(),
+            line,
+            message,
+        });
+    };
+    for sc in lf.scenarios().map(|r| r.scenario) {
+        let Ok(compiled) = crate::steps::expression::compile(&sc.name, "any") else {
+            continue;
+        };
+        if !lf.keeps_a_row(filter, sc) {
+            continue;
+        }
+        let names: BTreeSet<&str> = compiled.params.iter().map(|p| p.name.as_str()).collect();
+        for block in &sc.examples {
+            let Some(header) = block.table.as_ref().and_then(|t| t.rows.first()) else {
+                continue;
+            };
+            let columns: BTreeSet<&str> = header.iter().map(String::as_str).collect();
+            let at = block.position.line;
+            if columns.len() != header.len() {
+                problem(at, format!("Examples of {:?} repeats a column", sc.name));
+            }
+            for column in columns.difference(&names) {
+                problem(
+                    at,
+                    format!(
+                        "Examples column {column:?} is not a parameter of {:?}",
+                        sc.name
+                    ),
+                );
+            }
+            for name in names.difference(&columns) {
+                problem(
+                    at,
+                    format!(
+                        "Examples has no column for parameter <{name}> of {:?}",
+                        sc.name
+                    ),
+                );
+            }
+        }
+        for ex in lf.expand(sc) {
+            let (Some(row), Some(block)) = (&ex.template, ex.examples_line) else {
+                continue;
+            };
+            if !lf.selects_row(filter, sc, &ex) {
+                continue;
+            }
+            for (column, cell) in &row.cells {
+                let param = compiled.params.iter().find(|p| p.name == *column);
+                if let Some(Err(error)) = param
+                    .filter(|_| !crate::vars::is_whole_slot(cell))
+                    .map(|p| p.check(cell))
+                {
+                    problem(ex.row_line.unwrap_or(block), error);
+                }
+            }
+        }
+    }
+    problems
 }

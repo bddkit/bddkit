@@ -29,6 +29,7 @@ mod scheduling;
 mod settings;
 mod step_roles;
 mod steps_and_macros;
+mod template_runs;
 mod templates;
 
 use serde_json::Value;

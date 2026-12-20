@@ -512,6 +512,9 @@ impl Trace {
         if let Some(example) = ex.example {
             fields["example"] = example.into();
         }
+        if ex.template.is_some() {
+            fields["template"] = true.into();
+        }
         self.put(
             &mut fields,
             "description",

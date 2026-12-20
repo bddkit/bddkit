@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A project of `files` written under a fresh folder, with `cfg.yaml` as given.
-fn project(name: &str, config: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(super) fn project(name: &str, config: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bddkit-templates-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for (file, text) in files {
@@ -18,10 +18,10 @@ fn project(name: &str, config: &str, files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
-const CONFIG: &str = "paths: [features]\ntemplates: [steps]\nresources:\n  api: {}\n";
+pub(super) const CONFIG: &str = "paths: [features]\ntemplates: [steps]\nresources:\n  api: {}\n";
 const SHOW: &str = "Feature: f\n  Scenario: s\n    Given Show all variables\n";
 
-fn bddkit(args: &[&str], dir: &Path) -> (Option<i32>, String) {
+pub(super) fn bddkit(args: &[&str], dir: &Path) -> (Option<i32>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_bddkit"))
         .args(args)
         .args(["--config", "cfg.yaml"])

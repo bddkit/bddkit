@@ -13,18 +13,21 @@ mod include_load;
 use include_load::{LoadedInclude, load_if_include};
 mod include_call;
 mod plugin_step;
+mod prepare;
 mod template_call;
+mod template_row;
 use include_call::{include_exports, include_with_values};
+use prepare::prepare;
 pub mod requires;
 mod results;
 
 use crate::unique::Generator;
-use crate::vars::{VarStack, interpolate_with};
+use crate::vars::VarStack;
 use crate::world::World;
 use anyhow::Result;
 use end_hooks::reset_failure;
 use results::{file_result, panicked_file, report_tags};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -32,105 +35,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
-
-/// What a step's slots resolved to, as `step_started.vars` shows them:
-/// `[expression, value]`. A value is `***` in a `secret` parameter or under a
-/// sensitive name — by position, so a short one is hidden too — and the SQL
-/// NULL is the JSON `null`; the rest goes through the file's set.
-fn shown_slots(
-    slots: Vec<(String, String)>,
-    secret: bool,
-    vars: &VarStack,
-    redactor: &crate::privacy::Redactor,
-    out: &mut Vec<Value>,
-) {
-    for (expression, value) in slots {
-        let name = expression.split('(').next().unwrap_or_default();
-        let shown = if secret || vars.is_secret(name) {
-            redactor.show(true, &value).into()
-        } else if value == crate::vars::NULL_SENTINEL {
-            Value::Null
-        } else {
-            redactor.shown(name, &value).into()
-        };
-        out.push(json!([expression, shown]));
-    }
-}
-
-/// The interpolated arguments of a step and, beside them, the slots that
-/// produced them — from the same pass, because `<<unique()>>` would draw a new
-/// value on a second one.
-fn prepare(
-    step: &ExpandedStep,
-    caps: &[String],
-    params: &[crate::steps::expression::Param],
-    vars: &VarStack,
-    redactor: &crate::privacy::Redactor,
-    generator: &Generator,
-    raw_docstring: bool,
-) -> Result<(Args, Vec<Value>), String> {
-    let mut shown = Vec::new();
-    // Substitution applies to arguments, the doc string, and table cells —
-    // never to the whole step text.
-    let mut resolved = Vec::with_capacity(caps.len());
-    let mut cap_slots = Vec::with_capacity(caps.len());
-    for c in caps {
-        let mut slots = Vec::new();
-        resolved.push(interpolate_with(c, vars, generator, &mut slots)?);
-        cap_slots.push(slots);
-    }
-    let caps = resolved;
-    // A typed parameter matched either a literal of its type or a whole
-    // `<<…>>` slot. Only a slot's value can still be the wrong type, and this
-    // is the first point where that value exists (invariant 1).
-    for (param, value) in params.iter().zip(&caps) {
-        param.check(value)?;
-        if param.ty.secret {
-            redactor.secret(value);
-        }
-    }
-    // After every secret parameter is registered: a value given to one
-    // parameter and quoted by another is hidden in both.
-    for (i, slots) in cap_slots.into_iter().enumerate() {
-        let secret = params.get(i).is_some_and(|param| param.ty.secret);
-        shown_slots(slots, secret, vars, redactor, &mut shown);
-    }
-    let docstring = if raw_docstring {
-        step.docstring.clone()
-    } else {
-        let mut slots = Vec::new();
-        let doc = step
-            .docstring
-            .as_ref()
-            .map(|d| interpolate_with(d, vars, generator, &mut slots))
-            .transpose()?;
-        shown_slots(slots, false, vars, redactor, &mut shown);
-        doc
-    };
-    let mut slots = Vec::new();
-    let table = step
-        .table
-        .as_ref()
-        .map(|rows| {
-            rows.iter()
-                .map(|r| {
-                    r.iter()
-                        .map(|c| interpolate_with(c, vars, generator, &mut slots))
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .transpose()?;
-    shown_slots(slots, false, vars, redactor, &mut shown);
-    Ok((
-        Args {
-            caps,
-            docstring,
-            table,
-        },
-        shown,
-    ))
-}
 
 /// A step matched against the registry, and its arguments interpolated — done
 /// before `step_started` so the event can carry the slots. `Include` is the
@@ -891,11 +795,13 @@ async fn run_scenario(
 ) -> ScenarioResult {
     world.reset_scenario();
     let mut failure = reset_failure(world, ctx).await;
+    template_row::bind(world, ex, &mut failure);
 
     world.trace.scenario_started(lf, scenario_ref, ex);
     let started = Instant::now();
     let steps =
         run_scenario_steps(world, lf, ctx, scenario_ref, ex, background, &mut failure).await;
+    template_row::check_exports(world, lf, scenario_ref.scenario, ex, &mut failure);
     let duration = started.elapsed();
     end_hooks::run(world, ctx, Hook::ScenarioEnd, Some(ex.line)).await;
     world.trace.scenario_finished(

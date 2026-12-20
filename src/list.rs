@@ -129,11 +129,12 @@ fn list_files(
     } else {
         paths
     };
-    let mut loaded = crate::select::select_listed(selected, !paths.is_empty(), &filter)?
-        .map_err(anyhow::Error::msg)?;
+    let templates = crate::templates::files(&cfg.templates);
+    let mut loaded =
+        crate::select::select_listed(selected, !paths.is_empty(), &filter, &templates)?
+            .map_err(anyhow::Error::msg)?;
     // A template file is never a test: hidden unless a typed path names it.
     if paths.is_empty() {
-        let templates = crate::templates::files(&cfg.templates);
         loaded.retain(|selected| {
             let path = match selected {
                 Selected::File(lf) => &lf.path,
