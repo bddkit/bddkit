@@ -62,6 +62,9 @@ pub(super) fn run_template<'a>(
             generator,
             depth,
         } = call;
+        if let Some(counters) = &world.counters {
+            counters.template_call();
+        }
         let definition = reg.template_def(index);
         let mut fresh = VarStack::new();
         fresh.set_redactor(world.vars.redactor());
