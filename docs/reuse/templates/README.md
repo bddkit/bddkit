@@ -29,7 +29,7 @@ In a template file, every scenario is a template and `Feature:` is a title only.
 
 Plugin state is shared both ways: the instance a scenario selected, the last response and the rest carry across the call. `@serial`, `@priority`, `@evidence` and user tags on a template do nothing at a call. A `@requires` tag on a template applies to the caller, see [requires](../../requires.md).
 
-The call shows as one step in the console and the reports. When a step inside the template fails, the console prints the call, then the file and line of the step that failed and its text. In the [event stream](../../reports/event-stream.md), the steps of the template that follow the failed one are `step_skipped`.
+The call shows as one step in the console and the reports. When a step inside the template fails, the console prints the call, then the file and line of the step that failed and its text, and ends the message with `(template <file>:<line>)`, the template file and the line of the scenario that ran. A template called from a template adds one such line per level, the innermost first. In the [event stream](../../reports/event-stream.md), the steps of the template that follow the failed one are `step_skipped`.
 
 ## Parameters
 
