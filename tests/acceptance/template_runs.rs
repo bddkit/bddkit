@@ -271,6 +271,16 @@ fn a_declared_export_the_body_never_sets_fails_the_row() {
 }
 
 #[test]
+fn a_standalone_run_refuses_an_exported_parameter_too() {
+    let (code, text) = failing(
+        "export-param",
+        "Feature: a\n  @exports(n)\n  Scenario Outline: I need {n:uint} things\n    Given Show all variables\n\n    Examples:\n      | n |\n      | 1 |\n",
+    );
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("@exports(n) names a parameter"), "{text}");
+}
+
+#[test]
 fn a_row_id_on_a_template_that_cannot_run_alone_is_exit_2_with_the_reason() {
     let dir = with_tests("rowid", &[("steps/auth.feature", AUTH)]);
     let line = AUTH

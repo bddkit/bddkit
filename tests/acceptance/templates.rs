@@ -19,7 +19,7 @@ pub(super) fn project(name: &str, config: &str, files: &[(&str, &str)]) -> PathB
 }
 
 pub(super) const CONFIG: &str = "paths: [features]\ntemplates: [steps]\nresources:\n  api: {}\n";
-const SHOW: &str = "Feature: f\n  Scenario: s\n    Given Show all variables\n";
+pub(super) const SHOW: &str = "Feature: f\n  Scenario: s\n    Given Show all variables\n";
 
 pub(super) fn bddkit(args: &[&str], dir: &Path) -> (Option<i32>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_bddkit"))
@@ -38,7 +38,7 @@ pub(super) fn bddkit(args: &[&str], dir: &Path) -> (Option<i32>, String) {
     (out.status.code(), text)
 }
 
-fn run(dir: &Path) -> (Option<i32>, String) {
+pub(super) fn run(dir: &Path) -> (Option<i32>, String) {
     bddkit(&["run"], dir)
 }
 
@@ -530,49 +530,6 @@ fn doctor_warns_about_a_missing_folder_and_a_broken_template_nobody_calls() {
     let (code, text) = bddkit(&["doctor"], &called);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("unknown step"), "{text}");
-}
-
-#[test]
-fn the_secret_mark_of_an_exported_variable_travels_to_the_caller() {
-    // A value this short never joins the redactor's set, so only the mark hides
-    // it where a later step reads `<<pw>>` (`step_started.vars`).
-    let dir = project(
-        "mark",
-        CONFIG,
-        &[
-            (
-                "steps/keep.feature",
-                "Feature: k\n  @exports(pw)\n  Scenario: I keep the password {pw:secret}\n    Given Show all variables\n",
-            ),
-            (
-                "features/f.feature",
-                "Feature: f\n  Scenario: s\n    Given I keep the password \"zq9\"\n    And set variable \"copy\" to \"<<pw>>\"\n",
-            ),
-        ],
-    );
-    let events = dir.join("events.ndjson");
-    let (code, text) = bddkit(
-        &[
-            "run",
-            "--evidence",
-            "--events",
-            events.to_str().expect("utf8"),
-        ],
-        &dir,
-    );
-    assert_eq!(code, Some(0), "{text}");
-    let stream = std::fs::read_to_string(&events).expect("stream");
-    let copy = stream
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("json"))
-        .find(|e| {
-            e["type"] == "step_started"
-                && e["text"]
-                    .as_str()
-                    .is_some_and(|t| t.starts_with("set variable \"copy\""))
-        })
-        .expect("the copy step");
-    assert_eq!(copy["vars"], serde_json::json!([["pw", "***"]]), "{copy}");
 }
 
 const REGISTER: &str = "Feature: auth\n  @exports(joined,literal)\n  Scenario: I register a buyer \"{email:text}\" with password \"{password:secret}\"\n    Given set variable \"joined\" to \"<<email>>/<<password>>\"\n    And set variable \"literal\" to \"<email>\"\n    And Show all variables\n";
