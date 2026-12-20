@@ -25,7 +25,7 @@ Scenario: Buyer sees own orders
 
 ## What a call does
 
-In a template file, every scenario is a template and `Feature:` is a title only. A template runs with a fresh set of variables: it sees what its own `Background` sets and nothing from the caller. The `Background` (and the one of the enclosing `Rule:`) runs on every call, before the body. Only the variables named in `@exports(a,b,*)` come back, and a variable that is secret inside stays secret for the caller. A name in `@exports` that the template did not set fails the call.
+In a template file, every scenario is a template and `Feature:` is a title only. A template runs with a fresh set of variables: it sees what its own `Background` sets and nothing from the caller. The `Background` (and the one of the enclosing `Rule:`) runs on every call, before the body. Only the variables named in `@exports(a,b,*)` come back, and a variable that is secret inside stays secret for the caller. A name in `@exports` that the template did not set fails the call. Parameters never come back: a glob such as `*` or `buyer_*` skips them, and an explicit `@exports(email)` for a parameter is exit 2. The variable named by `@docstring` counts as a parameter.
 
 Plugin state is shared both ways: the instance a scenario selected, the last response and the rest carry across the call. `@serial`, `@priority`, `@evidence` and user tags on a template do nothing at a call. A `@requires` tag on a template applies to the caller, see [requires](../../requires.md).
 
@@ -59,9 +59,5 @@ A template file has no Outline expansion, so the two syntaxes depend on the file
 | `{email}` in a scenario name | text | parameter declaration |
 
 A test Scenario Outline that calls a template is unchanged: its `<col>` is replaced before the step is matched, and a placeholder that has the name of a template parameter means nothing to the template.
-
-## Known limit
-
-A parameter is a variable of the template like any other, so a name in `@exports`, or `*`, brings a parameter back too and overwrites a variable of the same name in the caller. The design is that parameters never come back, so this may change.
 
 More: [running a template on its own](runs.md), [passing a doc string](docstring.md), [folders and environments](layout.md), [what is checked at start](checks.md).

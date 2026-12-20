@@ -87,7 +87,10 @@ pub(super) fn check_exports(
         return;
     }
     let names = crate::feature::exports_of(lf, scenario).unwrap_or_default();
-    if let Err(error) = exports(world, &names, &scenario.name) {
+    if let Err(error) =
+        // No parameters to skip: a row returns nothing, it only checks the names are set.
+        exports(world, &names, &scenario.name, &[])
+    {
         *failure = Some((world.redactor.mask(&error.message), error.kind));
     }
 }

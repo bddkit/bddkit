@@ -125,6 +125,16 @@ impl TemplateCatalog {
                     sc.scenario.name
                 ));
             }
+            // The call binds the doc string like a parameter, so it counts as one.
+            if let Some(name) = exports.iter().find(|name| {
+                compiled.params.iter().any(|p| p.name == **name)
+                    || docstring.as_ref() == Some(*name)
+            }) {
+                return Err(format!(
+                    "{at}: @exports({name}) names a parameter of {:?}; a template never exports its parameters",
+                    sc.scenario.name
+                ));
+            }
             self.definitions.push(TemplateDef {
                 step: sc.scenario.name.clone(),
                 compiled,

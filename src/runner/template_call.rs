@@ -106,7 +106,14 @@ pub(super) fn run_template<'a>(
         )
         .await;
         let exported = if run_result.is_ok() {
-            exports(world, &definition.exports, &definition.step)
+            let parameters: Vec<&str> = definition
+                .compiled
+                .params
+                .iter()
+                .map(|p| p.name.as_str())
+                .chain(definition.docstring.as_deref())
+                .collect();
+            exports(world, &definition.exports, &definition.step, &parameters)
         } else {
             Ok(Vec::new())
         };
@@ -125,17 +132,20 @@ pub(super) fn run_template<'a>(
 }
 
 /// What `@exports(a,b,*)` names, as `(name, value, secret)`. A name that is
-/// not set is an error; a glob takes every variable with that prefix.
+/// not set is an error; a glob takes every variable with that prefix except
+/// the `parameters` (an explicit parameter name is refused when the template
+/// is loaded).
 pub(super) fn exports(
     world: &World,
     names: &[String],
     template: &str,
+    parameters: &[&str],
 ) -> Result<Vec<(String, String, bool)>, StepError> {
     let mut out = Vec::new();
     for name in names {
         if let Some(prefix) = name.strip_suffix('*') {
             for (key, value) in world.vars.all_vars() {
-                if key.starts_with(prefix) {
+                if key.starts_with(prefix) && !parameters.contains(&key.as_str()) {
                     let secret = world.vars.is_secret(&key);
                     out.push((key, value, secret));
                 }

@@ -1,4 +1,4 @@
 Feature: Steps
-  @exports(pw)
+  @exports(kept)
   Scenario: I keep the password {pw:secret}
-    Given Show all variables
+    Given set variable "kept" to "<<pw>>"
