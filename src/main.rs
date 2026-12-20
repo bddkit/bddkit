@@ -757,7 +757,7 @@ enum StepsCommand {
 
 #[derive(Args)]
 struct ListArgs {
-    /// Only this resource: vars, debug, general, or a plugin group
+    /// Only this resource: vars, debug, general, templates, macros, or a plugin group
     resource: Option<String>,
     /// Case-insensitive substring match on the step template
     #[arg(long)]
@@ -768,7 +768,7 @@ struct ListArgs {
     /// Machine-readable output
     #[arg(long)]
     json: bool,
-    /// Also list the steps of the plugins this config loads [default: $BDDKIT_CONFIG, else ./bddkit.yaml or ./bddkit.yml]
+    /// Also list the plugin steps, templates and macros of this config [default: $BDDKIT_CONFIG, else ./bddkit.yaml or ./bddkit.yml]
     #[arg(long)]
     config: Option<PathBuf>,
     /// Builtins only, even when a config would otherwise be picked up
@@ -779,6 +779,8 @@ struct ListArgs {
     lang: Option<String>,
     #[command(flatten)]
     dir: DirArgs,
+    #[command(flatten)]
+    env: config::EnvArgs,
     #[command(flatten)]
     templates: settings::TemplatesArgs,
 }
@@ -812,16 +814,14 @@ fn list_steps(args: &ListArgs) -> Result<i32> {
     let mut rows = steps::help::builtin_rows(&overlay);
 
     // A plugin's vocabulary lives inside its `cdylib`, so listing it means
-    // loading it — which is why `--config` is optional here and required by
-    // `run`: the common question, "what steps exist", must cost nothing.
-    // `--no-config` is the escape hatch back to builtins-only, both for a
-    // deliberate lookup and for a broken `bddkit.yaml` that would otherwise
-    // block this simple vocabulary lookup.
+    // loading it: `--config` is optional here and required by `run`, so that
+    // "what steps exist" costs nothing. `--no-config` is builtins-only.
     if !args.no_config
         && let Some(resolved) = config::resolve_config_path(args.config.as_deref())?
     {
         let path = &resolved.path;
-        let cfg = config::load(path, &config::EnvArgs::default())?;
+        let cfg = settings::load_listed(path, &args.env, &args.templates, &[])?;
+        rows.extend(steps::help::catalog_rows(&cfg)?);
         let env = dirs::Env::from_process(args.dir.bddkit_dir.clone());
         if let Some(plugins) = load_plugins(path, &cfg, &env)? {
             rows.extend(steps::help::plugin_rows(

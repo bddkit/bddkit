@@ -41,6 +41,14 @@ fn parse(tag: &str) -> Option<Result<Requirement, String>> {
     Some(Ok(requirement))
 }
 
+/// `env:NAME` or `cmd:NAME` of a well-formed `@requires(…)` tag.
+pub(crate) fn declared(tag: &str) -> Option<String> {
+    Some(match parse(tag)?.ok()? {
+        Requirement::Env(name) => format!("env:{name}"),
+        Requirement::Cmd(name) => format!("cmd:{name}"),
+    })
+}
+
 /// Refuses a malformed tag anywhere in the file, `Examples` blocks included,
 /// whatever is selected.
 pub(crate) fn check_tags(lf: &LoadedFeature) -> Result<(), String> {
