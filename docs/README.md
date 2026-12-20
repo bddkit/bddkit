@@ -24,7 +24,8 @@ The same material, with plugin pages, is published at [bddkit.dev](https://bddki
 
 ## Running
 
-- [running.md](running.md): flags, exit codes, interrupts, selecting scenarios, `@requires`
+- [running.md](running.md): flags, exit codes, interrupts, selecting scenarios
+- [requires.md](requires.md): `@requires`, skipped rows, `fail_on_skip`, inherited requirements
 - [failures.md](failures.md): failure classes
 - [reports/](reports/ci.md): [JUnit and Cucumber JSON](reports/ci.md), [the event stream](reports/event-stream.md), [`bddkit report`](reports/report-command.md), [the Markdown report format](reports/markdown-format.md)
 - [evidence.md](evidence.md): recording what the steps did

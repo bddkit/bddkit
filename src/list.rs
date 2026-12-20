@@ -179,7 +179,7 @@ fn listed_file(
                 continue;
             }
             let mut fields = trace.scenario_fields(lf, sc, &ex);
-            if let Some(why) = unmet.reason(lf, sc, &ex) {
+            if let Some(why) = unmet.reason(redactor, lf, sc, &ex) {
                 let why = redactor.mask(&why);
                 fields["skip"] = why.clone().into();
                 skipped.push(why);
