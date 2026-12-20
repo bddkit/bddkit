@@ -19,7 +19,9 @@ The same material, with plugin pages, is published at [bddkit.dev](https://bddki
 
 - [steps.md](steps.md): the step vocabulary, utility steps, descriptions, comments, rules, quotes in parameters
 - [variables.md](variables.md): variables, unique test data, cleanup, debugging
-- [reuse.md](reuse.md): step templates, macros and `I include`
+- [reuse/templates/](reuse/templates/README.md): step templates, the recommended way to reuse steps: [calls, parameters and isolation](reuse/templates/README.md), [`@docstring`](reuse/templates/docstring.md), [running a template on its own](reuse/templates/runs.md), [folders and per-environment layout](reuse/templates/layout.md), [checks at start](reuse/templates/checks.md)
+- [reuse/macros.md](reuse/macros.md): YAML macros, and moving a macro to a template
+- [reuse/includes.md](reuse/includes.md): `I include`
 - [polling.md](polling.md): eventual assertions
 
 ## Running
