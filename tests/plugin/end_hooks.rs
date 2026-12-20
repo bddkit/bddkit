@@ -253,6 +253,7 @@ fn a_per_worker_file_ends_its_scenarios_then_the_file_then_drops_the_instance() 
 #[cfg(unix)]
 #[test]
 fn nothing_is_called_after_an_interrupt() {
+    use std::io::{BufRead, Read};
     use std::process::{Command, Stdio};
 
     // Two instances in one scenario, and a step that outlasts the signal, so
@@ -262,7 +263,7 @@ fn nothing_is_called_after_an_interrupt() {
     // only the interrupt check keeps its hook from being called.
     let dir = project(
         "hook-interrupt",
-        "Feature: f\n  Scenario: s\n    When I echo \"x\" as \"a\"\n    And I use \"b\" echo\n    And I echo \"y\" as \"b\"\n    And I sleep \"1\" seconds\n",
+        "Feature: f\n  Scenario: s\n    When I echo \"x\" as \"a\"\n    And I use \"b\" echo\n    And I echo \"y\" as \"b\"\n    And I sleep \"2\" seconds\n",
         "",
     );
     std::fs::write(dir.join("cfg.yaml"), {
@@ -287,6 +288,17 @@ fn nothing_is_called_after_an_interrupt() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn bddkit");
+    // The interrupt handler is registered before `run <id>` is printed; a
+    // signal sent earlier kills the process with the OS default, so wait for
+    // the line instead of a fixed delay (a loaded machine overran 400 ms).
+    let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut seen = String::new();
+    while !seen.contains("run ") {
+        assert!(
+            stdout.read_line(&mut seen).unwrap() > 0,
+            "no run line: {seen}"
+        );
+    }
     std::thread::sleep(std::time::Duration::from_millis(400));
     assert!(
         child.try_wait().unwrap().is_none(),
@@ -297,8 +309,9 @@ fn nothing_is_called_after_an_interrupt() {
         .status()
         .unwrap();
     assert!(status.success());
+    stdout.read_to_string(&mut seen).unwrap();
     let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(130), "{}", stdout_of(&out));
+    assert_eq!(out.status.code(), Some(130), "{seen}");
     let log = std::fs::read_to_string(dir.join("hooks.log")).unwrap_or_default();
     assert!(
         !log.contains("_end"),
