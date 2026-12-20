@@ -71,7 +71,12 @@ pub(super) fn select_and_validate(
         cli.paths.as_slice()
     };
     // Only a typed argument carries a line: the config's paths are plain.
-    let loaded = match select::select_features(paths, !cli.paths.is_empty(), filter)? {
+    let loaded = match select::select_features(
+        paths,
+        !cli.paths.is_empty(),
+        filter,
+        &registry.templates().files,
+    )? {
         Ok(loaded) => loaded,
         Err(message) => {
             eprintln!("error: {message}, run not started");

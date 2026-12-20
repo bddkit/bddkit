@@ -56,6 +56,9 @@ pub fn check_reaching(
             .path
             .parent()
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        if lf.is_template() {
+            problems.extend(templates::check_rows(lf, filter));
+        }
         for step in selected_steps(lf, filter) {
             let at = format!("{}:{}", display_path(&lf.path), step.line);
             let mut chain = Chain::default();

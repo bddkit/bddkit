@@ -3,7 +3,10 @@ use gherkin::Feature;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod line_sel;
 pub(crate) mod source;
+mod template_rows;
+pub use template_rows::TemplateRow;
 mod tag_filter;
 pub use tag_filter::TagFilter;
 
@@ -35,6 +38,8 @@ pub struct ExpandedScenario {
     pub steps: Vec<ExpandedStep>,
     /// Outline replacements, also applied to commented steps before matching.
     pub substitutions: Vec<(String, String)>,
+    /// The call a row of a template file stands for; `None` anywhere else.
+    pub template: Option<TemplateRow>,
 }
 
 #[derive(Debug)]
@@ -52,55 +57,12 @@ pub struct LoadedFeature {
     /// The scenarios a `path:LINE` argument kept, as `(line, example)`; `None`
     /// keeps every scenario of the file.
     chosen: Option<BTreeSet<(usize, Option<usize>)>>,
+    /// A file under `templates` that was named on the command line: its rows
+    /// are synthetic calls, not an Outline's text substitution.
+    template: bool,
 }
 
-/// One `:LINE` or `:LINE#ROW` a path argument ended in (see `split_line_selection`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LineSel {
-    Line(usize),
-    /// A report id: the outline on `.0`, its example `.1` (0-based, across its blocks).
-    Row(usize, usize),
-}
-
-/// Splits `path:LINE[:LINE…]` / `path:LINE#ROW` into the file and what it selects.
-/// Only a trailing `:<digits>` counts, and only when what comes before it is an
-/// existing file: an argument that exists as written (a path with a colon in its
-/// name, `C:\suite\a.feature`) is never split. A path that is no file stays
-/// whole, so `discover` reports it as it always did.
-pub fn split_line_selection(arg: &Path) -> (PathBuf, Vec<LineSel>) {
-    let whole = || (arg.to_path_buf(), Vec::new());
-    let Some(text) = arg.to_str() else {
-        return whole();
-    };
-    if arg.exists() {
-        return whole();
-    }
-    // The longest file name first: `a:1.feature:3` is the file `a:1.feature`.
-    for (at, _) in text.match_indices(':').rev() {
-        let (head, tail) = text.split_at(at);
-        if let Some(sels) = parse_line_sels(tail).filter(|_| Path::new(head).is_file()) {
-            return (PathBuf::from(head), sels);
-        }
-    }
-    whole()
-}
-
-fn parse_line_sels(tail: &str) -> Option<Vec<LineSel>> {
-    // `str::parse` takes a leading `+`; a line number is digits only.
-    let number = |s: &str| {
-        s.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| s.parse().ok())
-            .flatten()
-    };
-    tail.strip_prefix(':')?
-        .split(':')
-        .map(|part| match part.split_once('#') {
-            None => number(part).map(LineSel::Line),
-            Some((line, row)) => Some(LineSel::Row(number(line)?, number(row)?)),
-        })
-        .collect()
-}
+pub use line_sel::{LineSel, split_line_selection};
 
 /// Formats a path for user-facing output with `/` throughout, even on Windows,
 /// where a path built by joining discovered directory entries mixes `/` (what
@@ -408,6 +370,7 @@ impl LoadedFeature {
             tags: BTreeMap::new(),
             row_lines: BTreeMap::new(),
             chosen: None,
+            template: false,
         }
     }
 
@@ -442,6 +405,7 @@ impl LoadedFeature {
             tags,
             row_lines,
             chosen: None,
+            template: false,
         })
     }
 
@@ -525,7 +489,11 @@ impl LoadedFeature {
     /// `expand_outlines` with the source line of each row, which only a loaded
     /// file knows.
     pub fn expand(&self, sc: &gherkin::Scenario) -> Vec<ExpandedScenario> {
-        let mut out = expand_outlines(sc);
+        let mut out = if self.template {
+            template_rows::expand(sc)
+        } else {
+            expand_outlines(sc)
+        };
         let mut taken: BTreeMap<usize, usize> = BTreeMap::new();
         for ex in &mut out {
             let Some(block) = ex.examples_line else {
@@ -555,6 +523,12 @@ impl LoadedFeature {
             && filter.selects_row(sc, ex.examples_line)
     }
 
+    /// The file is a template file named on the command line: from here its
+    /// scenarios expand as synthetic calls.
+    pub fn mark_template(&mut self) {
+        self.template = true;
+    }
+
     /// Drops a line selection: the whole file runs.
     pub fn select_all(&mut self) {
         self.chosen = None;
@@ -572,6 +546,10 @@ impl LoadedFeature {
     }
 
     fn resolve(&self, sel: LineSel) -> Result<Vec<(usize, Option<usize>)>, String> {
+        let (LineSel::Row(line, _) | LineSel::Line(line)) = sel;
+        if let Some(reason) = self.template.then(|| self.cannot_run_alone(line)).flatten() {
+            return Err(reason);
+        }
         match sel {
             LineSel::Row(line, row) => self
                 .scenarios()
@@ -708,6 +686,7 @@ pub fn expand_outlines(sc: &gherkin::Scenario) -> Vec<ExpandedScenario> {
             row_line: None,
             steps: base,
             substitutions: Vec::new(),
+            template: None,
         }];
     }
     let mut out = Vec::new();
@@ -739,6 +718,7 @@ pub fn expand_outlines(sc: &gherkin::Scenario) -> Vec<ExpandedScenario> {
                 row_line: None,
                 steps,
                 substitutions: keys.iter().cloned().zip(row.iter().cloned()).collect(),
+                template: None,
             });
         }
     }

@@ -68,6 +68,7 @@ impl TemplateDef {
             row_line: None,
             steps: scenario.steps.iter().map(to_step).collect(),
             substitutions: Vec::new(),
+            template: None,
         }
     }
 }

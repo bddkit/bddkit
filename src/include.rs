@@ -172,6 +172,7 @@ pub fn build_scenario(
             row_line: None,
             steps,
             substitutions: header.iter().cloned().zip(tokens).collect(),
+            template: None,
         })
     } else {
         let mut expanded = crate::feature::expand_outlines(sc);

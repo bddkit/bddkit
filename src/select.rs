@@ -2,7 +2,7 @@
 
 use crate::feature;
 use anyhow::Result;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -10,14 +10,16 @@ use std::sync::Arc;
 /// in `:LINE` or `:LINE#ROW` and then runs only those scenarios of its file; a
 /// file named more than once runs once (found by its real path, so `./a` and
 /// `a` are one), with the lines of all its arguments, or whole when it, or a
-/// directory holding it, is also named without a line. A line that selects
+/// directory holding it, is also named without a line. A file in `templates`
+/// is taken only when an argument names it, and then runs as a template. A line that selects
 /// nothing is the inner `Err`, whether or not the file ends up whole.
 pub(crate) fn select_features(
     paths: &[PathBuf],
     split: bool,
     filter: &feature::TagFilter,
+    templates: &BTreeSet<PathBuf>,
 ) -> Result<Result<Vec<Arc<feature::LoadedFeature>>, String>> {
-    Ok(select(paths, split, filter, false)?.map(|all| {
+    Ok(select(paths, split, filter, templates, false)?.map(|all| {
         all.into_iter()
             .filter_map(|selected| match selected {
                 Selected::File(file) => Some(file),
@@ -50,8 +52,9 @@ pub(crate) fn select_listed(
     paths: &[PathBuf],
     split: bool,
     filter: &feature::TagFilter,
+    templates: &BTreeSet<PathBuf>,
 ) -> Result<Result<Vec<Selected>, String>> {
-    select(paths, split, filter, true)
+    select(paths, split, filter, templates, true)
 }
 
 /// `error` as a file that is broken in itself, when it is one: its text does not
@@ -80,6 +83,7 @@ fn select(
     paths: &[PathBuf],
     split: bool,
     filter: &feature::TagFilter,
+    templates: &BTreeSet<PathBuf>,
     lenient: bool,
 ) -> Result<Result<Vec<Selected>, String>> {
     struct Target {
@@ -110,7 +114,17 @@ fn select(
                 .extend(sels);
         }
     }
-    for file in feature::discover(&plain)? {
+    // A template file runs on its own only when it is named: a folder holds
+    // tests, and what it holds under `templates` is not one.
+    let mut found = Vec::new();
+    for arg in &plain {
+        for file in feature::discover(std::slice::from_ref(arg))? {
+            if !(arg.is_dir() && templates.contains(&real(&file))) {
+                found.push(file);
+            }
+        }
+    }
+    for file in found {
         targets
             .entry(real(&file))
             .or_insert_with(|| Target {
@@ -135,6 +149,9 @@ fn select(
             },
             Err(error) => return Err(error),
         };
+        if templates.contains(&real(&target.path)) {
+            lf.mark_template();
+        }
         if !target.sels.is_empty() {
             if let Err(message) = lf.select_lines(&target.sels) {
                 return Ok(Err(message));

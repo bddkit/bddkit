@@ -5,6 +5,7 @@
 use super::{IncludeSite, debug_exports, run_included_steps};
 use crate::failure::StepError;
 use crate::feature::ExpandedStep;
+use crate::steps::expression::Param;
 use crate::steps::{Args, Registry};
 use crate::unique::Generator;
 use crate::vars::VarStack;
@@ -38,6 +39,15 @@ impl<'a> Call<'a> {
     }
 }
 
+/// A parameter is a variable of the template's scope, and a `secret` one is
+/// marked as such.
+pub(super) fn bind_parameter(world: &mut World, param: &Param, value: String) {
+    world.vars.set(&param.name, value);
+    if param.ty.secret {
+        world.vars.mark_secret(&param.name);
+    }
+}
+
 pub(super) fn run_template<'a>(
     world: &'a mut World,
     reg: &'a Registry,
@@ -59,10 +69,7 @@ pub(super) fn run_template<'a>(
         // `resolve` has checked each value against its type; a `secret`
         // parameter is marked here and registered with the redactor there.
         for (param, value) in definition.compiled.params.iter().zip(args.caps) {
-            world.vars.set(&param.name, value);
-            if param.ty.secret {
-                world.vars.mark_secret(&param.name);
-            }
+            bind_parameter(world, param, value);
         }
         if world.debug {
             debug_eprintln!(
@@ -109,7 +116,7 @@ pub(super) fn run_template<'a>(
 
 /// What `@exports(a,b,*)` names, as `(name, value, secret)`. A name that is
 /// not set is an error; a glob takes every variable with that prefix.
-fn exports(
+pub(super) fn exports(
     world: &World,
     names: &[String],
     template: &str,
