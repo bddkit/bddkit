@@ -1,5 +1,7 @@
 # Macros
 
+Templates ([templates.md](templates.md)) do the same in Gherkin and are preferred. A macro body sees the caller's variables, a template does not: moving one means turning those variables into parameters.
+
 A file under `macro_paths` is a YAML list, one domain step per entry:
 
 ```yaml

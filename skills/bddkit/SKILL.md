@@ -10,6 +10,7 @@ Runs Gherkin `.feature` files against an HTTP API (built in) and plugin-served g
 ```yaml
 paths: [features/]   # relative to this file's folder
 macro_paths: [macros/]
+templates: [steps/]   # Gherkin step templates, never also in `paths`
 resources:
   api:
     main: { base_url: "http://localhost:8080/" }
@@ -21,8 +22,8 @@ A git worktree lacks the git-ignored `*.local` `.env` layers. Pass `--env-local-
 
 ## Writing steps
 
-- Never guess a step: `bddkit steps list --json`, or `--filter <text> -v`. Macros are not listed: read the `step:` templates under `macro_paths`.
-- `<<var>>` is a runtime variable, `<name>` an outline placeholder.
+- Never guess a step: `bddkit steps list --json`, or `--filter <text> -v`. Templates and macros are not listed: read the scenario names under `templates` and the `step:` patterns under `macro_paths`. To reuse steps, write a template.
+- `<<var>>` is a runtime variable, `<name>` an outline placeholder. In a template file there is no outline expansion: only `<<var>>` works there and `<x>` is text.
 - JSON held in a variable: `the JSON node "accounts[currency=eur]" of variable "out" should have [at least|at most] 2 elements`, and `extract "accounts[currency=usd].id" from variable "out" as JSON as "id"` (exactly one node, or `…#` for the count). Path grammar: <https://github.com/bddkit/bddkit-crate-json/blob/v0.2.0/README.md#paths>.
 - Each `<<unique()>>` is a new token `u<run_id><n>`; `email`/`slug`/`url` are the same token, so write `user-<<unique()>>@example.com`. Reuse one through `set variable`.
 - Variables live per file, request state per scenario. Files run in parallel: unique data or `@serial(<name>)`.
@@ -61,6 +62,7 @@ The CLI stays the way for everything else: `bddkit doctor`, `bddkit steps list`,
 
 | Task | Read |
 |---|---|
+| A reusable step in Gherkin, run on its own (preferred) | [references/templates.md](references/templates.md) |
 | A domain step in YAML | [references/macros.md](references/macros.md) |
 | Reusing a scenario: `I include` | [references/include.md](references/include.md) |
 | Credentials and masking | [references/secrets.md](references/secrets.md) |
