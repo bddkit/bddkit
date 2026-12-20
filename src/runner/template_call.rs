@@ -56,8 +56,8 @@ pub(super) fn run_template<'a>(
         let mut fresh = VarStack::new();
         fresh.set_redactor(world.vars.redactor());
         let saved = std::mem::replace(&mut world.vars, fresh);
-        // An untyped `{name}` of the template's name is bound as a variable;
-        // types, `secret` and `<<name>>` rules are the parameters task (#366).
+        // `resolve` has checked each value against its type; a `secret`
+        // parameter is marked here and registered with the redactor there.
         for (param, value) in definition.compiled.params.iter().zip(args.caps) {
             world.vars.set(&param.name, value);
             if param.ty.secret {
