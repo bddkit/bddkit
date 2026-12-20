@@ -105,6 +105,7 @@ impl TemplateCatalog {
     }
 
     fn add(&mut self, feature: &Arc<LoadedFeature>) -> Result<(), String> {
+        crate::runner::requires::check_tags(feature)?;
         for sc in feature.scenarios() {
             let line = sc.scenario.position.line;
             let at = format!("{}:{line}", crate::feature::display_path(&feature.path));

@@ -712,7 +712,7 @@ pub async fn run_file(lf: Arc<LoadedFeature>, ctx: Arc<RunContext>) -> FileResul
             if !lf.selects_row(&ctx.filter, sc, &ex) {
                 continue;
             }
-            if let Some(why) = ctx.unmet.reason(&lf, scenario_ref, &ex) {
+            if let Some(why) = ctx.unmet.reason(&world.redactor, &lf, scenario_ref, &ex) {
                 scenarios.push(requires::skipped(
                     &ctx,
                     &world.redactor,

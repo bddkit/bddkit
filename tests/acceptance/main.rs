@@ -24,6 +24,7 @@ mod no_plugin;
 mod privacy;
 mod reports;
 mod requires;
+mod requires_inherited;
 mod rules;
 mod scheduling;
 mod settings;

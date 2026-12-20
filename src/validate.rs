@@ -265,6 +265,7 @@ pub(crate) fn check_include_call(
     let crate::feature::ScenarioRef { scenario, rule } =
         crate::include::select_scenario(&included, scenario_name)?;
     crate::feature::exports_of(&included, scenario)?;
+    crate::runner::requires::check_tags(&included)?;
     let label = match scenario_name {
         Some(name) => format!("I include {path_literal:?} scenario {name:?}"),
         None => format!("I include {path_literal:?}"),

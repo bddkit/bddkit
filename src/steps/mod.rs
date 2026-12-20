@@ -492,6 +492,39 @@ impl Registry {
         Ok(registry)
     }
 
+    /// A registry that knows only the calls (`I include`, macros, templates):
+    /// no plugin, no conflict check, no body check. It answers "what does this
+    /// step call" for `@requires` inheritance in `list`, which loads no plugin.
+    pub fn for_calls(catalog: MacroCatalog, templates: TemplateCatalog) -> Self {
+        let includes = BUILTIN_STEPS
+            .iter()
+            .zip(COMPILED_BUILTINS.iter())
+            .filter(|(def, _)| crate::validate::call_graph::is_include(def.id))
+            .map(|(def, compiled)| {
+                let target = StepTarget::Builtin {
+                    id: def.id,
+                    kind: def.kind,
+                };
+                Entry::compiled(target, compiled)
+            });
+        let macros = catalog
+            .definitions
+            .iter()
+            .enumerate()
+            .map(|(index, d)| Entry::compiled(StepTarget::Macro(index), &d.compiled));
+        let named = templates
+            .definitions
+            .iter()
+            .enumerate()
+            .map(|(index, d)| Entry::compiled(StepTarget::Template(index), &d.compiled));
+        Self {
+            entries: includes.chain(macros).chain(named).collect(),
+            macros: catalog.definitions,
+            templates,
+            plugins: None,
+        }
+    }
+
     /// Returns `Ok(None)` if the step is unknown, and `Err` if it is ambiguous.
     /// Ambiguity is an error, not "first wins": a silently shadowed step
     /// is more expensive to debug than a failed start.
