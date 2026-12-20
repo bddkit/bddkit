@@ -313,3 +313,33 @@ fn a_dot_runs_the_tests_beside_the_templates_and_not_the_templates() {
     );
     assert_eq!(started(&dir, "ev.ndjson").len(), 1);
 }
+
+#[test]
+fn a_bad_outline_cell_names_its_examples_row_and_a_template_body_typo_keeps_its_step_line() {
+    let dir = project(
+        "rowline",
+        CONFIG,
+        &[
+            (
+                "features/a.feature",
+                "Feature: f\n  Scenario Outline: s\n    When I sleep <n> seconds\n    Examples:\n      | n   |\n      | 1   |\n      | abc |\n",
+            ),
+            (
+                "steps/t.feature",
+                "Feature: t\n  Scenario Outline: I do {n:uint}\n    Given I frobnicate <n>\n    Examples:\n      | n |\n      | 1 |\n      | 2 |\n",
+            ),
+        ],
+    );
+    let (code, text) = bddkit(&["run", "features/a.feature"], &dir);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("a.feature:7"), "{text}");
+    assert!(
+        text.contains("(row of the step at features/a.feature:3)"),
+        "{text}"
+    );
+
+    let (code, text) = bddkit(&["run", "steps/t.feature"], &dir);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("t.feature:3"), "{text}");
+    assert!(!text.contains("row of the step"), "{text}");
+}
