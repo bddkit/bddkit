@@ -1,6 +1,6 @@
 # What is checked at start
 
-The names of all templates are checked on every run. A file that does not parse or a name that does not compile is exit 2. So is the same text in two places, or a template that can match a built-in step, a plugin step declared as an expression, a macro or another template. The message names both places.
+The names of all templates are checked on every run. A file that does not parse or a name that does not compile is exit 2. So is the same text in two places, or a template that can match a built-in step, a plugin step declared as an expression, a macro or another template. The message names both places. A name in `@exports` that is a parameter of the template, or its `@docstring` variable, is exit 2 too, with the `file:line` of the template.
 
 A plugin step declared with a regular expression cannot be compared in advance. An overlap with one shows as an ambiguous step on the calling line, also before the first request.
 

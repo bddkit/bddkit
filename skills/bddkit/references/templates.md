@@ -33,7 +33,7 @@ Given I register a buyer "anna@x.test" with password "<<anna_secret>>"
 - In a template only `<<var>>` is a variable. `<x>` is plain text: a template file has no Outline expansion, so it is never replaced.
 - The name is a Cucumber Expression: `{name}` (any text), `{name:type}`, `{name:secret}`. In quotes write `"{name:text}"`. The body reads a parameter as `<<name>>`.
 - A template is isolated. It sees its parameters and what its `Background` sets, nothing of the caller's variables. A macro body does see them, so when moving a macro to a template, make each variable it reads a parameter.
-- `@exports(a,b,*)` is the only way back. Do not export a parameter, or use `*` when one exists: it comes back too and overwrites the caller's variable of that name. Plugin state (selected instance, last response) is shared.
+- `@exports(a,b,*)` is the only way back. A parameter (and the `@docstring` variable) never comes back: a glob skips it and `@exports(<parameter>)` is exit 2. Plugin state (selected instance, last response) is shared.
 - A call takes no table. A doc string needs `@docstring(<name>)` on the template, and the doc string arrives as `<<name>>`.
 - Keep template folders out of `paths`: an overlap is exit 2. Folders are walked recursively, so one entry `steps/` holding per-environment subfolders takes every environment and the same step text twice is exit 2. Use `steps/env/${APP_ENV}/` in the config, and `--env <name>` to run a template of another environment.
 - Run a template alone with `bddkit run steps/auth.feature`. It needs no parameters or an `Examples` table, whose columns are the parameters (plus the `@docstring` name) and whose cells may use `<<unique()>>`.
