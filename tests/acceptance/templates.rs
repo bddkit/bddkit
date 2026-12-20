@@ -461,6 +461,95 @@ fn the_background_of_a_rule_runs_on_every_call_after_the_files_own() {
 }
 
 #[test]
+fn a_failing_template_step_names_the_template_file_and_line() {
+    let dir = project(
+        "fail-suffix",
+        CONFIG,
+        &[
+            (
+                "steps/auth.feature",
+                "Feature: auth\n  Scenario: I am logged in\n    Given variable \"nope\" should be equal to \"1\"\n",
+            ),
+            (
+                "features/orders.feature",
+                "Feature: orders\n  Scenario: s\n    When I am logged in\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("(template steps/auth.feature:2)\n"), "{text}");
+}
+
+#[test]
+fn a_nested_template_failure_lists_the_innermost_template_first() {
+    let dir = project(
+        "fail-nested",
+        CONFIG,
+        &[
+            (
+                "steps/a.feature",
+                "Feature: a\n  Scenario: I do outer\n    Given I do inner\n  Scenario: I do inner\n    Given variable \"nope\" should be equal to \"1\"\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    When I do outer\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("(template steps/a.feature:4)\n(template steps/a.feature:2)\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_template_call_names_the_file_of_the_selected_environment() {
+    let config = "paths: [features]\ntemplates: [steps/env/${APP_ENV}/]\nresources:\n  api: {}\n";
+    let step = |env: &str| {
+        format!(
+            "Feature: s\n  Scenario: I am logged in\n    Given set variable \"env\" to \"{env}\"\n"
+        )
+    };
+    let dir = project(
+        "env-file",
+        config,
+        &[
+            ("steps/env/dev/session.feature", &step("dev")),
+            ("steps/env/sand/session.feature", &step("sand")),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    When I am logged in\n",
+            ),
+        ],
+    );
+    let events = dir.join("events.ndjson");
+    let (code, text) = bddkit(
+        &[
+            "run",
+            "--env",
+            "sand",
+            "--events",
+            events.to_str().expect("utf8"),
+        ],
+        &dir,
+    );
+    assert_eq!(code, Some(0), "{text}");
+    let call = std::fs::read_to_string(&events)
+        .expect("stream")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("json"))
+        .find(|e| e["type"] == "step_started" && e["text"] == "I am logged in")
+        .expect("the call");
+    assert_eq!(
+        call["definition"]["file"], "steps/env/sand/session.feature",
+        "{call}"
+    );
+}
+
+#[test]
 fn a_template_reached_after_a_bad_step_is_still_called_and_its_problem_is_a_failed_row() {
     let dir = project(
         "after-bad",

@@ -118,7 +118,16 @@ pub(super) fn run_template<'a>(
             Ok(Vec::new())
         };
         world.vars = saved;
-        run_result?;
+        // Names the template whose step failed, so a failure that came
+        // through a call can be traced to the definition that ran.
+        run_result.map_err(|e| {
+            e.wrap(|message| {
+                format!(
+                    "{message}\n(template {})",
+                    crate::templates::TemplateCatalog::site(definition)
+                )
+            })
+        })?;
         let exported = exported?;
         debug_exports(world, exported.iter().map(|(k, v, _)| (k, v.as_str())));
         for (name, value, secret) in exported {
