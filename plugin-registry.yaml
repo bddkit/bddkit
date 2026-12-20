@@ -49,6 +49,7 @@ plugin:
       "2": 0.2.1
       "3": 0.3.0
       "4": 0.4.1
+      "7": 0.5.0
   - name: s3
     repo: bddkit/bddkit-s3
     groups: [s3]
