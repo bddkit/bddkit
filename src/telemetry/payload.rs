@@ -11,7 +11,7 @@ use super::Ci;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-pub const SCHEMA: u8 = 3;
+pub const SCHEMA: u8 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -109,6 +109,8 @@ pub struct RunFields {
     pub files: u64,
     pub scenarios: u64,
     pub examples: u64,
+    pub templates: u64,
+    pub template_calls: u64,
     pub failed: u64,
     pub failures: Failures,
     pub concurrency: u64,
@@ -461,6 +463,8 @@ mod tests {
             files: 1,
             scenarios: 2,
             examples: 1,
+            templates: 2,
+            template_calls: 5,
             failed: 1,
             failures: Failures {
                 transport: 1,

@@ -129,10 +129,14 @@ fn a_run_records_one_payload_with_only_schema_fields() {
             "scenarios",
             "schema",
             "stage",
+            "template_calls",
+            "templates",
             "usage",
         ]
     );
-    assert_eq!(payload["schema"], 3);
+    assert_eq!(payload["schema"], 4);
+    assert_eq!(payload["templates"], 0);
+    assert_eq!(payload["template_calls"], 0);
     assert_eq!(payload["plugin_versions"], serde_json::json!({}));
     assert_eq!(payload["command"], "run");
     assert_eq!(payload["exit"], 0);
@@ -394,6 +398,39 @@ fn a_macro_counts_the_steps_it_runs_and_not_itself() {
     let payload = suite.only_payload();
     assert_eq!(payload["usage"]["vars"]["steps"], 2, "{payload}");
     assert!(payload["usage"].get("general").is_none(), "{payload}");
+}
+
+#[test]
+fn templates_in_the_suite_and_their_calls_in_the_run_are_counted() {
+    let suite = suite(
+        "templates",
+        "templates: [steps]\n",
+        &[(
+            "a.feature",
+            "Feature: t\n  Scenario: s\n    Given I set one\n    And I set one\n    And I set two\n    And I set one\n",
+        )],
+    );
+    std::fs::create_dir_all(suite.dir.join("steps")).unwrap();
+    std::fs::write(
+        suite.dir.join("steps/t.feature"),
+        "Feature: t\n  Scenario: I set one\n    Given set variable \"a\" to \"1\"\n\n  Scenario: I set two\n    Given I set one\n    And set variable \"b\" to \"2\"\n",
+    )
+    .unwrap();
+    let out = suite.bddkit(&["run", "--telemetry", "true"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let payload = suite.only_payload();
+    assert_eq!(payload["templates"], 2, "{payload}");
+    assert_eq!(payload["template_calls"], 5, "{payload}");
+
+    // Run on their own both templates are no call; only the nested one is.
+    let out = suite.bddkit(&["run", "steps/t.feature", "--telemetry", "true"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let payloads = suite.payloads();
+    assert_eq!(
+        payloads.last().unwrap()["template_calls"],
+        1,
+        "{payloads:?}"
+    );
 }
 
 #[test]

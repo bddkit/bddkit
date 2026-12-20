@@ -12,6 +12,7 @@ use std::time::Duration;
 #[derive(Debug, Default)]
 pub struct Counters {
     examples: AtomicU64,
+    template_calls: AtomicU64,
     usage: BTreeMap<String, (AtomicU64, AtomicU64)>,
 }
 
@@ -26,6 +27,7 @@ impl Counters {
             .collect();
         Counters {
             examples: AtomicU64::new(0),
+            template_calls: AtomicU64::new(0),
             usage,
         }
     }
@@ -35,8 +37,13 @@ impl Counters {
         self.examples.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// One leaf step that ran: a macro call and an `I include` are not leaves,
-    /// the steps they run are. A group nobody declared counts as `other`.
+    /// One call of a step template, a nested one included.
+    pub fn template_call(&self) {
+        self.template_calls.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// One leaf step that ran: a macro call, a template call and an `I include` are not
+    /// leaves, the steps they run are. A group nobody declared counts as `other`.
     pub fn leaf(&self, group: &str, elapsed: Duration) {
         #[expect(clippy::expect_used, reason = "`other` is declared with the groups")]
         let (steps, micros) = self
@@ -53,6 +60,10 @@ impl Counters {
 
     pub fn examples(&self) -> u64 {
         self.examples.load(Ordering::Relaxed)
+    }
+
+    pub fn template_calls(&self) -> u64 {
+        self.template_calls.load(Ordering::Relaxed)
     }
 
     /// Only groups that ran a step. Time is summed in microseconds and reported
@@ -88,6 +99,7 @@ mod tests {
         counters.leaf("some plugin", Duration::from_millis(5));
         counters.example();
         counters.example();
+        counters.template_call();
         let usage = counters.usage();
         assert_eq!(usage["api"], Usage { steps: 2, ms: 3 });
         assert_eq!(usage["other"], Usage { steps: 1, ms: 5 });
@@ -96,5 +108,6 @@ mod tests {
             "a group that ran nothing is absent"
         );
         assert_eq!(counters.examples(), 2);
+        assert_eq!(counters.template_calls(), 1);
     }
 }

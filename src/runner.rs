@@ -116,7 +116,7 @@ fn execute_step<'a>(
             .as_mut()
             .map(|r| std::mem::take(&mut r.vars))
             .unwrap_or_default();
-        // A macro call and an include are not counted: the steps they run are.
+        // A macro call, a template call and an include are not counted: the steps they run are.
         let target = resolved.as_ref().ok().map(|r| r.target);
         let leaf = target.filter(|target| target.own_kind().is_some());
         let leaf_group: Option<std::borrow::Cow<'static, str>> = leaf.and_then(|t| match t {

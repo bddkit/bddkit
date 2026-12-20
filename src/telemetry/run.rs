@@ -34,6 +34,8 @@ pub struct RunProbe {
     pub resources: Resources,
     pub plugin_versions: BTreeMap<String, PluginVersion>,
     pub counters: Option<Arc<Counters>>,
+    /// Step templates the suite defines, known once the registry is built.
+    pub templates: u64,
     files: u64,
     failed: u64,
     failures: Failures,
@@ -61,6 +63,8 @@ impl RunProbe {
             files: self.files,
             scenarios: self.durations.len() as u64,
             examples: self.counters.as_ref().map_or(0, |c| c.examples()),
+            templates: self.templates,
+            template_calls: self.counters.as_ref().map_or(0, |c| c.template_calls()),
             failed: self.failed,
             failures: self.failures.clone(),
             concurrency: self.concurrency,

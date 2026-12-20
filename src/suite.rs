@@ -356,7 +356,10 @@ pub(super) fn registry_or_refusal(
 ) -> Option<crate::steps::Registry> {
     probe.stage = Some(telemetry::payload::Stage::Steps);
     match build_registry(cfg, plugins) {
-        Ok(registry) => Some(registry),
+        Ok(registry) => {
+            probe.templates = registry.templates().definitions.len() as u64;
+            Some(registry)
+        }
         Err(error) => {
             eprintln!(
                 "error: 1 problem, run not started\n\n  {}",
