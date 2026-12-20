@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/bddkit/bddkit/compare/v0.7.1...v0.8.0) - 2026-12-20
+
+### Added
+
+- *(doctor)* check the Examples rows of every template file
+- *(telemetry)* count step templates and their calls
+- *(steps)* steps list shows templates and macros and takes --env
+- *(events)* a failure inside a template names its file and line
+- *(templates)* @docstring(<name>) passes a doc string to a template call
+- *(requires)* [**breaking**] inherit @requires through templates, includes and macros
+- *(templates)* run a template file on its own as a synthetic call
+- *(templates)* a registry of Gherkin step templates called by name
+- *(validate)* one static call graph over macros and includes
+- *(events)* name the definition a macro call or an include ran
+
+### Fixed
+
+- *(steps)* cut a JSON mismatch per line so a long expected keeps the actual line
+- *(validate)* name the Examples row of an Outline step that fails validation
+- *(templates)* @exports never returns a parameter
+- *(steps)* mask then cut path and contains error messages
+
+### Other
+
+- *(steps)* use bddkit-crate-json's ends_in_count instead of a local copy
+- *(steps)* templates and macros are listed by steps list
+- *(templates)* parameters never come back through @exports
+- *(events)* templates and nested step_skipped in the event stream page
+- *(skill)* templates as the way to reuse steps
+- *(reuse)* split reuse.md into docs/reuse/, templates first
+- *(templates)* @docstring on a template
+- update the plugin index's ABI map
+- *(requires)* inherited requirements, own page for @requires
+- *(templates)* standalone run of a template file, the invariant 2 exception and the stream field
+- *(templates)* parameters, the two syntaxes by file type and the <x> rule first
+- *(templates)* pin typed, secret and Outline-free parameters of a template call
+- *(templates)* the templates key, the reuse section and the module map
+
 ## [0.7.1](https://github.com/bddkit/bddkit/compare/v0.7.0...v0.7.1) - 2026-12-18
 
 ### Added
