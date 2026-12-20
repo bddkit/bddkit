@@ -112,6 +112,8 @@ A nested step also carries `source`, the file its text is written in. For a step
 
 Steps after a failure are reported as skipped at the top level and in an included scenario, whose sections and disabled steps are also emitted through its end. A failed macro body stops at its failed step; its remaining YAML steps are not reported. The failure closes each enclosing step in turn.
 
+The `failure` text of a failure inside a template call ends with `(template <file>:<line>)`, the template file and the line of the scenario that ran, one line per template call on the way, innermost first. The console, both reports and the `scenario_finished` event carry the same text.
+
 ### 5.4 Lifecycle events
 
 | `type` | Emitted | Fields beyond the envelope |

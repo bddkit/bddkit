@@ -24,3 +24,11 @@ Feature: a step template keeps a secret masked in the caller's output
   Scenario: the row name of a template run on its own shows the secret cell as ***
     When I run the command "(${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/templates/bddkit.yaml selftest/fixtures/templates/steps/standalone.feature || true) | grep -q 'I sign up with password .\*\*\*.'"
     Then the command exit code is 0
+
+  Scenario: a failure inside nested templates ends with one (template file:line) per call, innermost first
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/templates/bddkit.yaml selftest/fixtures/templates/features/nested.feature --junit selftest/out/templates.xml"
+    Then the command exit code is 1
+    And the command output contains "(template selftest/fixtures/templates/steps/nested.feature:7)"
+    And the command output contains "(template selftest/fixtures/templates/steps/nested.feature:4)"
+    When I run the command "grep -c '^(template selftest/fixtures/templates/steps/nested.feature:' selftest/out/templates.xml"
+    Then the command output contains "2"

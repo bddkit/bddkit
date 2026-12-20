@@ -28,3 +28,12 @@ Feature: A scenario whose requirement is not met is skipped, and every output sa
     And the command output contains "requires env BDDKIT_SELFTEST_UNSET"
     When I run the command "${BDDKIT_BIN:-target/debug/bddkit} doctor --config selftest/fixtures/requires/bddkit.yaml --fail-on-skip"
     Then the command exit code is 1
+
+  Scenario: a requirement inherited from a template names the call in the console and JUnit
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/templates/bddkit.yaml selftest/fixtures/templates/features/inherited.feature --junit selftest/out/inherited.xml"
+    Then the command exit code is 0
+    And the command output contains "(not set) via "
+    And the command output contains "I use the gated thing"
+    And the command output contains ", selftest/fixtures/templates/features/inherited.feature:3"
+    When I run the command "grep '<skipped message=' selftest/out/inherited.xml"
+    Then the command output contains "via &quot;I use the gated thing&quot;, selftest/fixtures/templates/features/inherited.feature:3"
