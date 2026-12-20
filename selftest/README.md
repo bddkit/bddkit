@@ -32,7 +32,7 @@ cargo build
 | `features/list.feature` | `bddkit list`: the rows it prints, that a config secret in a scenario name is masked, the exit 2 error object, and that a file that does not parse is listed with its error while `run` over it stays exit 2 |
 | `fixtures/templates/` | a project whose test calls a template that exports a secret, then fails on purpose, a template with a secret `Examples` cell that fails when run on its own, two nested templates whose inner step fails, and a template with an unmet `@requires`; its `templates` folder is outside `paths` |
 | `fixtures/examples_tags/` | an outline with two `Examples:` blocks, one tagged, and the jq filter that prints each started scenario with its tags |
-| `fixtures/masking/` | a project whose six scenarios fail on purpose, with a config per variation (default, `words_only`, a committed `reveal`) |
+| `fixtures/masking/` | a project whose eight scenarios fail on purpose, with a config per variation (default, `words_only`, a committed `reveal`) |
 | `fixtures/polling/` | a project with one eventual assertion that times out, and the jq filter that prints the `attempt` of each evidence event |
 | `fixtures/annotations/` | a project with one scenario that fails halfway, and the jq filters (`order`, `numbers`, `comments`, `description`) that put its stream on one line |
 | `fixtures/requires/` | a project with one scenario whose `@requires` is not met and one that runs |

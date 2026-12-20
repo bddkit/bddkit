@@ -24,6 +24,7 @@ Feature: Secrets stay out of what bddkit prints and writes
       | header-token-value-4  | a variable echoed by a command          |
       | query-token-value-5   | a second variable echoed by a command   |
       | config-secret-value-6 | a config key with a field word          |
+      | long-secret-value-8   | a secret longer than the cut, in a JSON mismatch |
 
   Scenario: a value no rule names stays visible
     When I run the masking fixture "bddkit" with options ""
@@ -90,7 +91,7 @@ Feature: Secrets stay out of what bddkit prints and writes
     And the command output contains "***"
     And the command output does not contain "pin-secret-value-1"
     When I run the command "grep -c '\"evidence\":\"full\"' selftest/out/events.ndjson"
-    Then the command output contains "7"
+    Then the command output contains "8"
 
   Scenario: secrets in comments, disabled steps and sections are masked
     When I run the masking fixture "bddkit" with options ""

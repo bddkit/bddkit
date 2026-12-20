@@ -155,9 +155,20 @@ fn variable_json(w: &World, name: &str) -> Result<serde_json::Value, AttemptErro
 
 /// A message that quotes a value of the document: masked first, then cut, so a
 /// secret longer than the cut cannot show as an unmasked prefix. The cut holds
-/// under `--reveal` too.
+/// under `--reveal` too. The cut is per line: a mismatch puts `expected:` and
+/// `actual:` on lines of their own, and a long `expected` must not push the
+/// `actual:` line out of the message. The crate's pretty-printed documents run
+/// to many lines, so the whole message has a ceiling of four cuts as well.
 fn guarded(w: &World, error: StepError) -> StepError {
-    error.wrap(|m| truncate(&w.redactor.mask(m), DUMP_BODY))
+    error.wrap(|m| {
+        let lines: Vec<String> = w
+            .redactor
+            .mask(m)
+            .split('\n')
+            .map(|line| truncate(line, DUMP_BODY))
+            .collect();
+        truncate(&lines.join("\n"), 4 * DUMP_BODY)
+    })
 }
 
 fn guarded_attempt(w: &World, error: AttemptError) -> AttemptError {
@@ -465,6 +476,30 @@ mod tests {
         assert!(matches!(&not_yet, AttemptError::NotYet(e) if !e.message.contains("s3cr3t")));
         let fatal = guarded_attempt(&w, AttemptError::assertion(secret.clone()));
         assert!(matches!(fatal, AttemptError::Fatal(_)));
+    }
+
+    #[test]
+    fn a_long_expected_value_does_not_push_the_actual_line_out() {
+        let w = world_with("out", r#"{"k":"short"}"#);
+        let expected = format!(r#"{{"k":"{}"}}"#, "e".repeat(900));
+        let doc = Some(expected);
+        let e = variable_equals_json(&w, "out", doc.as_ref()).expect_err("differs");
+        let message = e.into_error().message;
+        assert!(message.contains("actual:   \"short\""), "{message}");
+        assert!(message.contains('…'), "{message}");
+    }
+
+    #[test]
+    fn a_pretty_printed_document_in_a_message_is_bounded() {
+        let w = world();
+        let pretty = serde_json::to_string_pretty(&serde_json::json!({"k": vec![1; 5000]}))
+            .unwrap_or_default();
+        let e = guarded(&w, StepError::assertion(pretty));
+        assert!(
+            e.message.chars().count() <= 4 * DUMP_BODY + 1,
+            "{}",
+            e.message.len()
+        );
     }
 
     #[test]
