@@ -110,7 +110,7 @@ pub(super) fn settle(
 /// exactly the parameters, and a cell that is not a whole `<<…>>` slot is of
 /// its parameter's type, the way a call's literal is. A whole slot is checked
 /// when it is bound.
-pub(super) fn check_rows(reg: &Registry, lf: &LoadedFeature, filter: &TagFilter) -> Vec<Problem> {
+pub(crate) fn check_rows(reg: &Registry, lf: &LoadedFeature, filter: &TagFilter) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut problem = |line: usize, message: String| {
         problems.push(Problem {

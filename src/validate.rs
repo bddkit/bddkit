@@ -1,6 +1,6 @@
 pub(crate) mod call_graph;
 mod templates;
-pub(crate) use templates::check_template_body;
+pub(crate) use templates::{check_rows, check_template_body};
 
 use crate::feature::{LoadedFeature, TagFilter, display_path};
 use crate::steps::{Registry, StepTarget};

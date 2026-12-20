@@ -17,4 +17,4 @@ A file argument runs the runnable templates and skips the rest without a message
 
 `@serial`, `@priority`, `@evidence`, other tags and `--tag` act as on any scenario. There is no caller, so the plugin instances are each group's default. A template that needs another one selects it itself, in its `Background` for example.
 
-`doctor` does not check the `Examples` rows of a template file that no scenario reaches.
+`doctor` checks the `Examples` rows of every template file, reached or not. Each problem is a `!` row and does not change the exit code. See [doctor](../../doctor.md).
