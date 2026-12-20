@@ -29,6 +29,7 @@ mod lifecycle;
 mod polling;
 mod privacy;
 mod signals;
+mod template_docstring;
 mod validate;
 
 use std::path::{Path, PathBuf};

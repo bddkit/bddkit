@@ -57,7 +57,7 @@ pub fn check_reaching(
             .parent()
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         if lf.is_template() {
-            problems.extend(templates::check_rows(lf, filter));
+            problems.extend(templates::check_rows(reg, lf, filter));
         }
         for step in selected_steps(lf, filter) {
             let at = format!("{}:{}", display_path(&lf.path), step.line);
@@ -395,7 +395,7 @@ struct Attached<'a> {
 }
 
 /// A matched step that is not an include: a macro or a template call is
-/// refused a doc string and a table, and followed; a plugin step is its
+/// checked by `Registry::refuse_attached`, and followed; a plugin step is its
 /// plugin's own to check, and a built-in has nothing more to check.
 fn check_target(
     reg: &Registry,
@@ -406,14 +406,11 @@ fn check_target(
     chain: &mut Chain,
     at: String,
 ) -> Result<(), String> {
-    if let Some(what) = target.call_kind() {
-        if attached.docstring.is_some() {
-            return Err(format!("{what} calls do not support a docstring"));
-        }
-        if attached.table.is_some() {
-            return Err(format!("{what} calls do not support a table"));
-        }
-    }
+    reg.refuse_attached(
+        target,
+        attached.docstring.is_some(),
+        attached.table.is_some(),
+    )?;
     match *target {
         StepTarget::Macro(index) => {
             reg.walk_macro(index, chain, at.clone())?;

@@ -57,6 +57,40 @@ impl Registry {
 }
 
 impl Registry {
+    /// What a call may carry besides its text, decided on the raw step: a macro
+    /// takes neither a doc string nor a table; a template takes a doc string
+    /// exactly when it declares `@docstring`, and never a table. Any other
+    /// target passes.
+    pub(crate) fn refuse_attached(
+        &self,
+        target: &StepTarget,
+        docstring: bool,
+        table: bool,
+    ) -> Result<(), String> {
+        match *target {
+            StepTarget::Macro(_) if docstring => {
+                Err("a macro call does not support a docstring".into())
+            }
+            StepTarget::Macro(_) if table => Err("a macro call does not support a table".into()),
+            StepTarget::Template(_) if table => Err("a template call does not take a table".into()),
+            StepTarget::Template(index) => {
+                let definition = &self.templates.definitions[index];
+                match (&definition.docstring, docstring) {
+                    (None, true) => Err(format!(
+                        "template {:?} takes no doc string; declare @docstring(<name>) on it to pass one",
+                        definition.step
+                    )),
+                    (Some(name), false) => Err(format!(
+                        "template {:?} declares @docstring({name}), so the call needs a doc string",
+                        definition.step
+                    )),
+                    _ => Ok(()),
+                }
+            }
+            StepTarget::Macro(_) | StepTarget::Builtin { .. } | StepTarget::Plugin { .. } => Ok(()),
+        }
+    }
+
     /// One template call in the static call graph, followed through its
     /// Background and steps for further calls only. Nothing else about the
     /// body is checked here: a template is validated when a selected scenario

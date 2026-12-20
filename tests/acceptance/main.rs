@@ -30,6 +30,7 @@ mod scheduling;
 mod settings;
 mod step_roles;
 mod steps_and_macros;
+mod template_docstring;
 mod template_runs;
 mod templates;
 

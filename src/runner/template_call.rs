@@ -71,6 +71,16 @@ pub(super) fn run_template<'a>(
         for (param, value) in definition.compiled.params.iter().zip(args.caps) {
             bind_parameter(world, param, value);
         }
+        // Interpolated in the caller's scope by `prepare`; `refuse_attached`
+        // has matched its presence to the declaration. gherkin keeps the
+        // newline after the opening and before the closing fence; the
+        // variable is without them, like an `Examples` cell.
+        if let (Some(name), Some(doc)) = (&definition.docstring, args.docstring) {
+            let doc = doc.strip_prefix('\n').unwrap_or(&doc);
+            world
+                .vars
+                .set(name, doc.strip_suffix('\n').unwrap_or(doc).to_string());
+        }
         if world.debug {
             debug_eprintln!(
                 world,
