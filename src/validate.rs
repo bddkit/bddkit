@@ -29,6 +29,8 @@ impl std::fmt::Display for Problem {
 struct SelectedStep {
     text: String,
     line: usize,
+    /// The `|` line of the `Examples` row this step was expanded for.
+    row_line: Option<usize>,
     docstring: Option<String>,
     table: Option<Vec<Vec<String>>>,
 }
@@ -69,11 +71,17 @@ pub fn check_reaching(
                 // The check stops at the first bad step, so what a call reaches
                 // after it is found by a walk that only follows calls.
                 let mut walk = Chain::default();
+                let step_at = at.clone();
                 reach_step(reg, &step, &base_dir, &mut walk, at);
                 reached.extend(walk.templates());
+                // A cell value caused it as often as the step text: name the row.
+                let (line, message) = match step.row_line {
+                    Some(row) => (row, format!("{message}\n(row of the step at {step_at})")),
+                    None => (step.line, message),
+                };
                 problems.push(Problem {
                     file: lf.path.clone(),
-                    line: step.line,
+                    line,
                     message,
                 });
             }
@@ -149,10 +157,11 @@ fn check_step(
 /// are not — a typo in something that never runs must not fail the run.
 fn selected_steps(lf: &LoadedFeature, filter: &TagFilter) -> Vec<SelectedStep> {
     let mut all_steps: Vec<SelectedStep> = Vec::new();
-    let mut push = |text: String, line, docstring, table| {
+    let mut push = |text: String, line, row_line, docstring, table| {
         all_steps.push(SelectedStep {
             text,
             line,
+            row_line,
             docstring,
             table,
         });
@@ -171,7 +180,7 @@ fn selected_steps(lf: &LoadedFeature, filter: &TagFilter) -> Vec<SelectedStep> {
             .collect::<Vec<_>>()
     };
     for (text, line, doc, table) in lf.feature.background.iter().flat_map(from_background) {
-        push(text, line, doc, table);
+        push(text, line, None, doc, table);
     }
     // A rule's Background, like a filtered-out scenario, only counts when
     // something under that rule will run.
@@ -180,7 +189,7 @@ fn selected_steps(lf: &LoadedFeature, filter: &TagFilter) -> Vec<SelectedStep> {
             continue;
         }
         for (text, line, doc, table) in rule.background.iter().flat_map(from_background) {
-            push(text, line, doc, table);
+            push(text, line, None, doc, table);
         }
     }
     for sc in lf.scenarios().map(|r| r.scenario) {
@@ -189,7 +198,16 @@ fn selected_steps(lf: &LoadedFeature, filter: &TagFilter) -> Vec<SelectedStep> {
                 continue;
             }
             for st in ex.steps {
-                push(st.text, st.line, st.docstring, st.table);
+                // Only a step the row's cells changed can be wrong because of
+                // them; a typo written in the step stays on the step's line.
+                let written = sc.steps.iter().find(|s| s.position.line == st.line);
+                let changed = written.is_some_and(|w| {
+                    w.value != st.text
+                        || w.docstring != st.docstring
+                        || w.table.as_ref().map(|t| &t.rows) != st.table.as_ref()
+                });
+                let row_line = ex.row_line.filter(|_| changed);
+                push(st.text, st.line, row_line, st.docstring, st.table);
             }
         }
     }
@@ -560,6 +578,51 @@ Feature: f
             p.len(),
             1,
             "a typo in the method must surface before the run"
+        );
+    }
+
+    #[test]
+    fn a_bad_outline_cell_names_its_examples_row() {
+        let lf = loaded(
+            "\
+Feature: f
+  Scenario Outline: s
+    When I sleep <n> seconds
+    Examples:
+      | n   |
+      | 1   |
+      | abc |
+",
+        );
+        let p = check(&[&lf], &Registry::new().unwrap(), &TagFilter::new(&[]));
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(p[0].line, 7);
+        assert!(
+            p[0].message.ends_with("(row of the step at t.feature:3)"),
+            "{}",
+            p[0].message
+        );
+    }
+
+    #[test]
+    fn a_typo_the_cells_did_not_cause_stays_on_the_step_line() {
+        let lf = loaded(
+            "\
+Feature: f
+  Scenario Outline: s
+    When I frobnicate
+    Examples:
+      | n |
+      | 1 |
+",
+        );
+        let p = check(&[&lf], &Registry::new().unwrap(), &TagFilter::new(&[]));
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(p[0].line, 3);
+        assert!(
+            !p[0].message.contains("row of the step"),
+            "{}",
+            p[0].message
         );
     }
 
