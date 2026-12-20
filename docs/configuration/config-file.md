@@ -12,7 +12,7 @@ fail_fast: false            # stop starting files after the first failure
 fail_on_skip: false         # exit 2 when a selected scenario has an unmet @requires
 tags: []                   # run only these tags, "~name" excludes one; --tag replaces them
 macro_paths: [macros/]    # a relative path here is relative to this file's folder
-templates: [steps/]       # Gherkin step templates, never also in `paths`; see docs/reuse.md
+templates: [steps/]       # Gherkin step templates, never also in `paths`; see docs/reuse/templates/layout.md
 paths: [features/]
 
 resources:                  # every key is a group a plugin serves
