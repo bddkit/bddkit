@@ -35,6 +35,8 @@ pub(super) fn check_template_call(
     let body = definition.body();
     for step in definition.background().iter().chain(&body.steps) {
         let here = format!("{}:{}", display_path(&definition.file), step.line);
+        refuse_raw_slot(reg, definition.docstring.as_deref(), &definition.step, step)
+            .map_err(|error| format!("{here}: {error}"))?;
         check_include_body_step(step, &base, reg, chain, here.clone()).map_err(|error| {
             if chain.refused() {
                 error
@@ -44,6 +46,32 @@ pub(super) fn check_template_call(
         })?;
     }
     chain.leave();
+    Ok(())
+}
+
+/// A plugin step that asks for its doc string uninterpolated must not hold the
+/// `@docstring` variable: the caller's text would be put into it in the
+/// caller's scope, and `<<name>>` inside it would not be replaced.
+fn refuse_raw_slot(
+    reg: &Registry,
+    docstring: Option<&str>,
+    template: &str,
+    step: &crate::feature::ExpandedStep,
+) -> Result<(), String> {
+    let (Some(name), Some(doc)) = (docstring, &step.docstring) else {
+        return Ok(());
+    };
+    let slot = format!("<<{name}>>");
+    let raw = matches!(
+        reg.find(&step.text),
+        Ok(Some((crate::steps::StepTarget::Plugin { lib, step, .. }, _)))
+            if reg.plugin_step(lib, step).is_some_and(|spec| spec.raw_docstring)
+    );
+    if raw && doc.contains(&slot) {
+        return Err(format!(
+            "{slot} is the @docstring of template {template:?}, and this step takes its doc string as written, so the slot would not be replaced"
+        ));
+    }
     Ok(())
 }
 
@@ -82,7 +110,7 @@ pub(super) fn settle(
 /// exactly the parameters, and a cell that is not a whole `<<…>>` slot is of
 /// its parameter's type, the way a call's literal is. A whole slot is checked
 /// when it is bound.
-pub(super) fn check_rows(lf: &LoadedFeature, filter: &TagFilter) -> Vec<Problem> {
+pub(super) fn check_rows(reg: &Registry, lf: &LoadedFeature, filter: &TagFilter) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut problem = |line: usize, message: String| {
         problems.push(Problem {
@@ -91,14 +119,30 @@ pub(super) fn check_rows(lf: &LoadedFeature, filter: &TagFilter) -> Vec<Problem>
             message,
         });
     };
-    for sc in lf.scenarios().map(|r| r.scenario) {
+    for scenario in lf.scenarios() {
+        let sc = scenario.scenario;
         let Ok(compiled) = crate::steps::expression::compile(&sc.name, "any") else {
             continue;
         };
         if !lf.keeps_a_row(filter, sc) {
             continue;
         }
-        let names: BTreeSet<&str> = compiled.params.iter().map(|p| p.name.as_str()).collect();
+        let docstring = crate::feature::docstring_name(sc);
+        // A call is checked through `check_template_call`; a row run on its
+        // own does not go there.
+        let background = lf.background_steps(scenario.rule);
+        let body = sc.steps.iter().map(crate::feature::to_step);
+        for step in background.into_iter().chain(body) {
+            if let Err(message) = refuse_raw_slot(reg, docstring.as_deref(), &sc.name, &step) {
+                problem(step.line, message);
+            }
+        }
+        let names: BTreeSet<&str> = compiled
+            .params
+            .iter()
+            .map(|p| p.name.as_str())
+            .chain(docstring.as_deref())
+            .collect();
         for block in &sc.examples {
             let Some(header) = block.table.as_ref().and_then(|t| t.rows.first()) else {
                 continue;
@@ -112,7 +156,7 @@ pub(super) fn check_rows(lf: &LoadedFeature, filter: &TagFilter) -> Vec<Problem>
                 problem(
                     at,
                     format!(
-                        "Examples column {column:?} is not a parameter of {:?}",
+                        "Examples column {column:?} is not a parameter or the @docstring of {:?}",
                         sc.name
                     ),
                 );
@@ -121,7 +165,7 @@ pub(super) fn check_rows(lf: &LoadedFeature, filter: &TagFilter) -> Vec<Problem>
                 problem(
                     at,
                     format!(
-                        "Examples has no column for parameter <{name}> of {:?}",
+                        "Examples has no column for <{name}> of {:?}; a parameter or the @docstring needs one to run on its own",
                         sc.name
                     ),
                 );

@@ -2,7 +2,7 @@
 //! is the arguments of a synthetic call. The steps stay as written, so the
 //! caller's text never reaches them and `<x>` is plain text.
 
-use super::{ExpandedScenario, LoadedFeature, display_path, to_step};
+use super::{ExpandedScenario, LoadedFeature, display_path, strip_at, to_step};
 use crate::steps::expression::{self, Compiled};
 use std::sync::Arc;
 
@@ -12,6 +12,8 @@ pub struct TemplateRow {
     pub compiled: Arc<Compiled>,
     /// `(column, cell)` as written: a cell is interpolated only when it is bound.
     pub cells: Vec<(String, String)>,
+    /// The `@docstring` variable, whose value is the cell of that column.
+    pub docstring: Option<String>,
 }
 
 /// The scenario name with each parameter replaced by its cell, and a `secret`
@@ -42,6 +44,7 @@ pub(super) fn expand(sc: &gherkin::Scenario) -> Vec<ExpandedScenario> {
         return Vec::new();
     };
     let steps: Vec<_> = sc.steps.iter().map(to_step).collect();
+    let docstring = docstring_name(sc);
     let row = |cells: Vec<(String, String)>, example, examples_line| ExpandedScenario {
         name: row_name(&compiled, &cells),
         line: sc.position.line,
@@ -53,10 +56,11 @@ pub(super) fn expand(sc: &gherkin::Scenario) -> Vec<ExpandedScenario> {
         template: Some(TemplateRow {
             compiled: Arc::clone(&compiled),
             cells,
+            docstring: docstring.clone(),
         }),
     };
     if sc.examples.is_empty() {
-        return if compiled.params.is_empty() {
+        return if compiled.params.is_empty() && docstring.is_none() {
             vec![row(Vec::new(), None, None)]
         } else {
             Vec::new()
@@ -76,6 +80,46 @@ pub(super) fn expand(sc: &gherkin::Scenario) -> Vec<ExpandedScenario> {
     out
 }
 
+static NAME: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| crate::constant::regex(r"^[^\W\d]\w*$"));
+
+static DOCSTRING_TAG: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| crate::constant::regex(r"^docstring\((.*)\)$"));
+
+/// The variable a template's doc string goes into, from `@docstring(<name>)`.
+/// One tag at most, and the name is a variable name.
+pub fn docstring_of(lf: &LoadedFeature, sc: &gherkin::Scenario) -> Result<Option<String>, String> {
+    let at = display_path(&lf.path);
+    let mut found: Option<String> = None;
+    for tag in &sc.tags {
+        let Some(c) = DOCSTRING_TAG.captures(strip_at(tag)) else {
+            continue;
+        };
+        let name = c[1].trim();
+        if !NAME.is_match(name) {
+            return Err(format!(
+                "{at}:{}: @docstring({name}) needs a variable name",
+                sc.position.line
+            ));
+        }
+        if found.replace(name.to_string()).is_some() {
+            return Err(format!(
+                "{at}:{}: a template takes one @docstring",
+                sc.position.line
+            ));
+        }
+    }
+    Ok(found)
+}
+
+/// The `@docstring` name of a scenario the catalog has already validated.
+pub fn docstring_name(sc: &gherkin::Scenario) -> Option<String> {
+    sc.tags
+        .iter()
+        .find_map(|tag| DOCSTRING_TAG.captures(strip_at(tag)))
+        .map(|c| c[1].trim().to_string())
+}
+
 impl LoadedFeature {
     pub fn is_template(&self) -> bool {
         self.template
@@ -89,12 +133,39 @@ impl LoadedFeature {
             .map(|r| r.scenario)
             .find(|sc| sc.position.line == line)?;
         let compiled = compiled(sc)?;
-        (!compiled.params.is_empty() && sc.examples.is_empty()).then(|| {
+        let takes = !compiled.params.is_empty() || docstring_name(sc).is_some();
+        (takes && sc.examples.is_empty()).then(|| {
             format!(
-                "{}:{line}: the template {:?} takes parameters and has no Examples, so it cannot run on its own; it runs when a scenario calls it",
+                "{}:{line}: the template {:?} takes parameters or a doc string and has no Examples, so it cannot run on its own; it runs when a scenario calls it",
                 display_path(&self.path),
                 sc.name
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tag(tags: &str) -> Result<Option<String>, String> {
+        let src =
+            format!("Feature: f\n  {tags}\n  Scenario: s\n    Then the response code is 200\n");
+        let lf = LoadedFeature::from_text(PathBuf::from("t.feature"), &src).expect("parses");
+        docstring_of(&lf, &lf.feature.scenarios[0])
+    }
+
+    #[test]
+    fn a_name_is_read_and_a_bad_or_repeated_one_is_refused() {
+        assert_eq!(tag("@docstring(payload)"), Ok(Some("payload".into())));
+        assert_eq!(tag("@smoke"), Ok(None));
+        assert!(tag("@docstring(1x)").unwrap_err().contains("variable name"));
+        assert!(tag("@docstring()").is_err());
+        assert!(
+            tag("@docstring(a) @docstring(b)")
+                .unwrap_err()
+                .contains("one @docstring")
+        );
     }
 }

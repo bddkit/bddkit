@@ -42,6 +42,17 @@ fn bind_row(world: &mut World, row: &TemplateRow) -> Option<(String, FailureKind
             }
         }
     }
+    let mut doc = None;
+    if let Some((name, cell)) = row
+        .docstring
+        .as_ref()
+        .and_then(|name| row.cells.iter().find(|(column, _)| column == name))
+    {
+        match interpolate_with(cell, &empty, &generator, &mut Vec::new()) {
+            Ok(value) => doc = Some((name, value)),
+            Err(message) => failed = failed.or(Some(message)),
+        }
+    }
     for (param, value) in &values {
         if param.ty.secret {
             world.redactor.secret(value);
@@ -56,6 +67,9 @@ fn bind_row(world: &mut World, row: &TemplateRow) -> Option<(String, FailureKind
     }
     for (param, value) in values {
         bind_parameter(world, param, value);
+    }
+    if let Some((name, value)) = doc {
+        world.vars.set(name, value);
     }
     None
 }

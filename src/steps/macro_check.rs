@@ -171,10 +171,10 @@ impl Registry {
                     at()
                 ))
             }
-            Some((
-                StepTarget::Builtin { .. } | StepTarget::Macro(_) | StepTarget::Template(_),
-                _,
-            )) => Ok(()),
+            Some((target @ StepTarget::Template(_), _)) => self
+                .refuse_attached(&target, false, false)
+                .map_err(|e| format!("{e}, in macro {}", at())),
+            Some((StepTarget::Builtin { .. } | StepTarget::Macro(_), _)) => Ok(()),
             None => Err(format!(
                 "unknown step {:?} in macro {}{}",
                 step.text,

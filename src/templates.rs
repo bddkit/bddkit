@@ -26,6 +26,9 @@ pub struct TemplateDef {
     /// The name as a Cucumber Expression whose untyped parameters are `any`.
     pub compiled: Compiled,
     pub exports: Vec<String>,
+    /// The variable the caller's doc string goes into (`@docstring(<name>)`);
+    /// `None` for a template that takes no doc string.
+    pub docstring: Option<String>,
     pub file: PathBuf,
     /// `file` by real path, for the checks that compare files.
     real: PathBuf,
@@ -112,10 +115,21 @@ impl TemplateCatalog {
             let compiled = crate::steps::expression::compile(&sc.scenario.name, "any")
                 .map_err(|error| format!("invalid template name in {at}: {error}"))?;
             let exports = crate::feature::exports_of(feature, sc.scenario)?;
+            let docstring = crate::feature::docstring_of(feature, sc.scenario)?;
+            if let Some(name) = docstring
+                .as_ref()
+                .filter(|name| compiled.params.iter().any(|p| p.name == **name))
+            {
+                return Err(format!(
+                    "{at}: @docstring({name}) is also a parameter of {:?}",
+                    sc.scenario.name
+                ));
+            }
             self.definitions.push(TemplateDef {
                 step: sc.scenario.name.clone(),
                 compiled,
                 exports,
+                docstring,
                 file: feature.path.clone(),
                 real: real(&feature.path),
                 line,

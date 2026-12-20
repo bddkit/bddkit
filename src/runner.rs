@@ -58,16 +58,11 @@ fn resolve(
     let Some((target, caps, params)) = reg.find_with_params(&step.text)? else {
         return Err("unknown step".into());
     };
-    if let Some(what) = target.call_kind() {
-        if step.docstring.is_some() {
-            return Err(format!("a {what} call does not support a docstring"));
-        }
-        if step.table.is_some() {
-            return Err(format!("a {what} call does not support a table"));
-        }
-        if depth >= crate::validate::call_graph::MAX_DEPTH {
-            return Err(format!("{what} nesting exceeds 16"));
-        }
+    reg.refuse_attached(&target, step.docstring.is_some(), step.table.is_some())?;
+    if let Some(what) = target.call_kind()
+        && depth >= crate::validate::call_graph::MAX_DEPTH
+    {
+        return Err(format!("{what} nesting exceeds 16"));
     }
     let include = load_if_include(target, &caps, source);
     // A plugin step may ask for its doc string untouched: a script is code,
