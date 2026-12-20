@@ -91,18 +91,6 @@ fn scalar(v: &serde_json::Value) -> String {
     }
 }
 
-/// Whether the path's last segment is `#`, which is a number and not a node:
-/// `extract` stores it, as the `api` plugin's `extract … from JSON` does.
-/// `c#` and `['#']` are keys.
-fn ends_in_count(p: &str) -> bool {
-    p.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
-        .strip_suffix('#')
-        .is_some_and(|before| {
-            let before = before.trim_end();
-            before.is_empty() || before.ends_with('.')
-        })
-}
-
 pub fn extract_json_from_variable(
     w: &mut World,
     p: &str,
@@ -111,7 +99,7 @@ pub fn extract_json_from_variable(
     global: bool,
 ) -> Result<(), StepError> {
     let v = variable_json(w, source).map_err(AttemptError::into_error)?;
-    let value = if ends_in_count(p) {
+    let value = if path::ends_in_count(p) {
         path::count(&v, p).map(|n| n.to_string())
     } else {
         path::read(&v, p).map(scalar)
@@ -702,15 +690,5 @@ mod tests {
             error.message,
             "path root.accounts[0].missing does not exist"
         );
-    }
-
-    #[test]
-    fn only_a_final_hash_segment_is_a_count() {
-        for path in ["#", "accounts.#", "accounts . #", "root.#", "a[x=1].#"] {
-            assert!(ends_in_count(path), "{path}");
-        }
-        for path in ["c#", "skills.c#", "['#']", "a.#.b", "accounts"] {
-            assert!(!ends_in_count(path), "{path}");
-        }
     }
 }
