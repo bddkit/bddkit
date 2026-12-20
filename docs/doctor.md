@@ -6,6 +6,7 @@
 - the plugin lock file and ABI versions;
 - macro conflicts and cycles;
 - step templates: the folders, conflicts between names, cycles, and the body of every template (a problem in one that a scenario calls is a failed row, in one nobody calls a `!` row);
+- the `Examples` rows of every template file, as `run` checks them when the file is run on its own (columns equal to the parameters plus the `@docstring` name, each cell of its parameter's type): a `!` row at the `Examples` line or the row, whether or not a scenario calls the template;
 - a `templates` folder that overlaps `paths`;
 - undefined steps, and plugin steps a plugin's `validate_step` refuses;
 - malformed `@priority`/`@serial`/`@requires` tags, and an unmet `@requires` (a warning, a failure under `fail_on_skip`);
@@ -51,7 +52,9 @@ The header states which `APP_ENV` layer was selected. That is the first thing to
 
 ## Warnings
 
-A row marked `!` (`"warning"` in `--json`) is a hint about a suite that `run` accepts. It does not change the exit code and is not counted as a problem; the summary line counts it separately (`no problems found, 1 warning(s)`). There is one warning: a macro parameter with no type written directly between quotes (`"{session}"`). It is on the `macros` stage, with the macro file and line, the template, the parameter and the fix (`declare it "{session:text}"`), and it is reported even when the macros conflict. A parameter with a type, `"{session:any}"` included, produces no warning: the author chose.
+A row marked `!` (`"warning"` in `--json`) is a hint about a suite that `run` accepts. It does not change the exit code and is not counted as a problem; the summary line counts it separately (`no problems found, 1 warning(s)`). The `macros` stage warns about a macro parameter with no type written directly between quotes (`"{session}"`). It is on the `macros` stage, with the macro file and line, the template, the parameter and the fix (`declare it "{session:text}"`), and it is reported even when the macros conflict. A parameter with a type, `"{session:any}"` included, produces no warning: the author chose.
+
+The `templates` stage warns about a `templates` folder that does not exist, a template body nobody calls that would fail, and a problem in the `Examples` rows of a template file.
 
 ## Relation to `run`
 

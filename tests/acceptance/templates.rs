@@ -709,3 +709,27 @@ fn an_outline_template_keeps_angle_brackets_as_text_and_checks_a_slot_value() {
     );
     assert!(text.contains("files: 2, scenarios: 2, failed: 1"), "{text}");
 }
+
+#[test]
+fn doctor_warns_about_the_examples_rows_of_every_template_and_exits_zero() {
+    let template = "Feature: a\n  Scenario Outline: reached {y:uint}\n    Given Show all variables\n\n    Examples:\n      | wrong |\n      | 1     |\n  Scenario Outline: unreached {z:uint}\n    Given Show all variables\n\n    Examples:\n      | z   |\n      | abc |\n";
+    let dir = project(
+        "doctor-rows",
+        CONFIG,
+        &[
+            ("steps/a.feature", template),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    Given reached 1\n",
+            ),
+        ],
+    );
+    let (code, text) = bddkit(&["doctor"], &dir);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("! templates steps/a.feature:5"), "{text}");
+    assert!(text.contains("no column for <y>"), "{text}");
+    assert!(text.contains("steps/a.feature:13"), "{text}");
+    assert!(text.contains("expects uint"), "{text}");
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(0), "run does not refuse this suite: {text}");
+}
