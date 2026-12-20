@@ -574,3 +574,92 @@ fn the_secret_mark_of_an_exported_variable_travels_to_the_caller() {
         .expect("the copy step");
     assert_eq!(copy["vars"], serde_json::json!([["pw", "***"]]), "{copy}");
 }
+
+const REGISTER: &str = "Feature: auth\n  @exports(joined,literal)\n  Scenario: I register a buyer \"{email:text}\" with password \"{password:secret}\"\n    Given set variable \"joined\" to \"<<email>>/<<password>>\"\n    And set variable \"literal\" to \"<email>\"\n    And Show all variables\n";
+
+#[test]
+fn a_typed_secret_parameter_is_read_as_a_variable_and_never_printed() {
+    let dir = project(
+        "params",
+        CONFIG,
+        &[
+            ("steps/auth.feature", REGISTER),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario: s\n    When I register a buyer \"anna@x.test\" with password \"Hunter2!\"\n    Then variable \"joined\" should be equal to \"anna@x.test/Hunter2!\"\n    And variable \"literal\" should be equal to \"<email>\"\n",
+            ),
+        ],
+    );
+    let events = dir.join("events.ndjson");
+    let (code, text) = bddkit(&["run", "--events", events.to_str().expect("utf8")], &dir);
+    assert_eq!(code, Some(0), "{text}");
+    let stream = std::fs::read_to_string(&events).expect("stream");
+    assert!(
+        !text.contains("Hunter2!") && !stream.contains("Hunter2!"),
+        "{text}\n{stream}"
+    );
+    let texts: Vec<String> = stream
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("json"))
+        .filter(|e| e["type"] == "step_started")
+        .filter_map(|e| e["text"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        texts.contains(&"I register a buyer \"anna@x.test\" with password \"***\"".to_owned()),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("<<email>>/<<password>>")),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn an_outline_row_of_the_wrong_type_for_a_template_parameter_is_exit_two() {
+    let dir = project(
+        "outline-type",
+        CONFIG,
+        &[
+            (
+                "steps/wait.feature",
+                "Feature: w\n  Scenario: I wait {n:uint} times\n    Given Show all variables\n",
+            ),
+            (
+                "features/f.feature",
+                "Feature: f\n  Scenario Outline: s\n    When I wait <n> times\n    Examples:\n      | n   |\n      | 3   |\n      | abc |\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("abc"), "{text}");
+}
+
+#[test]
+fn an_outline_template_keeps_angle_brackets_as_text_and_checks_a_slot_value() {
+    let dir = project(
+        "outline-template",
+        CONFIG,
+        &[
+            (
+                "steps/take.feature",
+                "Feature: t\n  @exports(got)\n  Scenario Outline: I take {n:uint} and \"{who}\"\n    Given set variable \"got\" to \"<n>|<<n>>|<who>|<<who>>\"\n\n    Examples:\n      | other |\n      | x     |\n",
+            ),
+            (
+                "features/ok.feature",
+                "Feature: ok\n  Scenario: s\n    When I take 3 and \"bob\"\n    Then variable \"got\" should be equal to \"<n>|3|<who>|bob\"\n",
+            ),
+            (
+                "features/bad.feature",
+                "Feature: bad\n  Scenario: s\n    Given set variable \"v\" to \"abc\"\n    When I take <<v>> and \"bob\"\n",
+            ),
+        ],
+    );
+    let (code, text) = run(&dir);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("parameter <n> expects uint, got \"abc\""),
+        "{text}"
+    );
+    assert!(text.contains("files: 2, scenarios: 2, failed: 1"), "{text}");
+}
