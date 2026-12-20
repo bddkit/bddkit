@@ -8,7 +8,7 @@
 | `run` | Runs the feature files the config selects | [running.md](running.md) |
 | `list`, `list-all` | Prints the scenarios a run would run, for one config or many | [running.md](running.md) |
 | `doctor` | Checks a suite without running it; `--live` also probes the resources | [doctor.md](doctor.md) |
-| `steps list` | Prints every step the loaded plugins and the core understand | [steps.md](steps.md) |
+| `steps list` | Prints every step the loaded plugins, the core, the templates and the macros understand | [steps.md](steps.md) |
 | `report` | Renders an event stream as HTML or Markdown | [reports/report-command.md](reports/report-command.md) |
 | `resource fields`, `resource add` | Shows what a resource's config takes; writes a resource into the config | [configuration/resources.md](configuration/resources.md) |
 | `plugin list`, `show`, `install`, `update`, `remove`, `prune` | Manages plugins and their lock files | [plugins.md](plugins.md), [install.md](install.md) |

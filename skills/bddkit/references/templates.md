@@ -38,4 +38,4 @@ Given I register a buyer "anna@x.test" with password "<<anna_secret>>"
 - Keep template folders out of `paths`: an overlap is exit 2. Folders are walked recursively, so one entry `steps/` holding per-environment subfolders takes every environment and the same step text twice is exit 2. Use `steps/env/${APP_ENV}/` in the config, and `--env <name>` to run a template of another environment.
 - Run a template alone with `bddkit run steps/auth.feature`. It needs no parameters or an `Examples` table, whose columns are the parameters (plus the `@docstring` name) and whose cells may use `<<unique()>>`.
 - `@requires` on a template is inherited by whoever calls it.
-- Templates are not in `bddkit steps list`; read the scenario names. `bddkit doctor` checks every body.
+- `bddkit steps list templates` (`--json`, `--env <name>`) lists them with `file:line`, parameters, `exports` and `requires`; the first line of the text under `Scenario:` is the description `-v` shows. `bddkit doctor` checks every body.

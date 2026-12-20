@@ -60,4 +60,4 @@ A template file has no Outline expansion, so the two syntaxes depend on the file
 
 A test Scenario Outline that calls a template is unchanged: its `<col>` is replaced before the step is matched, and a placeholder that has the name of a template parameter means nothing to the template.
 
-More: [running a template on its own](runs.md), [passing a doc string](docstring.md), [folders and environments](layout.md), [what is checked at start](checks.md).
+More: [running a template on its own](runs.md), [passing a doc string](docstring.md), [folders and environments](layout.md), [what is checked at start](checks.md), [listing them](listing.md).
