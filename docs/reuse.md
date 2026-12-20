@@ -2,6 +2,8 @@
 
 ## Step templates
 
+In a template, a variable is `<<name>>` and `<name>` is plain text. `<name>` is replaced only in a test file, where it is an Outline placeholder.
+
 A step template is a Gherkin scenario whose name is a step. A feature file calls it by that name, without a path, with any keyword. The scenarios live in their own folders, listed under `templates` in the config (flag `--templates`, variable `BDDKIT_TEMPLATES`; see [options](configuration/options.md)).
 
 ```gherkin
@@ -25,7 +27,28 @@ Scenario: Buyer sees own orders
 
 In a template file, every scenario is a template and `Feature:` is a title only. A template runs with a fresh set of variables: it sees what its own `Background` sets and nothing from the caller. The `Background` (and the one of the enclosing `Rule:`) runs on every call, before the body. Only the variables named in `@exports(a,b,*)` come back, and a variable that is secret inside stays secret for the caller. Plugin state is shared both ways: the instance a scenario selected, the last response and the rest carry across the call. `@serial`, `@priority`, `@evidence` and user tags on a template do nothing at a call.
 
-The scenario name is a Cucumber Expression, as for macros: `{name}` is an untyped parameter, `{name:type}` a typed one. A parameter is bound to a variable of the same name inside the template. A call takes no doc string and no table.
+The scenario name is a Cucumber Expression, as for macros: `{name}` is an untyped parameter, `{name:type}` a typed one, `{name:secret}` one whose value is hidden. `Scenario` and `Scenario Outline` declare them the same way. Inside the template a parameter is an ordinary variable, `<<name>>`, set before the `Background` runs. A call takes no doc string and no table.
+
+```gherkin
+# steps/auth.feature
+Scenario: I register a buyer "{email:text}" with password "{password:secret}"
+  Given the request body is:
+    """
+    {"email": "<<email>>", "password": "<<password>>"}
+    """
+  When I request "/register" using HTTP POST
+  Then the response code is 201
+```
+
+A call is checked like a macro call: the pattern accepts a literal of the type or a whole `<<…>>` slot, and a value that came through a slot is checked against the type after interpolation, a mismatch failing the step. When a test Scenario Outline calls a template, each expanded row is checked against the types before the first request, and a mismatch is exit 2. The call shows in the console, the reports and the event stream as written, with a literal in a `secret` parameter as `***`. The steps inside show `<<password>>`.
+
+A template file has no Outline expansion, so the two syntaxes depend on the file:
+
+| | Test file (`paths`) | Template file (`templates`) |
+| --- | --- | --- |
+| `<email>` | Outline placeholder, replaced when the file is parsed | text, never replaced, no warning |
+| `<<email>>` | variable, read when the step runs | a parameter or another variable of the template, read when the step runs |
+| `{email}` in a scenario name | text | parameter declaration |
 
 Templates and tests do not share files. A `templates` folder that is, contains or sits inside a `paths` folder, by real path, is exit 2 before the first request, and a failed `doctor` row. A positional argument of `run` is not a `paths` entry. A `templates` folder that does not exist is not an error: `doctor` marks it with `!`. `list` and `list-all` never show template files.
 
