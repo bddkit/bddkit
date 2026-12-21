@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1](https://github.com/bddkit/bddkit/compare/v0.8.0...v0.8.1) - 2026-12-21
+
+### Added
+
+- *(templates)* @imports(<name>) declares the caller variables a template reads
+
+### Other
+
+- update the plugin index's ABI map
+
 ## [0.8.0](https://github.com/bddkit/bddkit/compare/v0.7.1...v0.8.0) - 2026-12-20
 
 ### Added
