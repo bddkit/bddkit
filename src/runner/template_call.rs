@@ -66,6 +66,16 @@ pub(super) fn run_template<'a>(
             counters.template_call();
         }
         let definition = reg.template_def(index);
+        // Read in the caller's scope, before it is swapped out: a missing
+        // import fails the call here, with no step of the template run.
+        let imported = read_imports(world, &definition.imports, &definition.step).map_err(|e| {
+            e.wrap(|message| {
+                format!(
+                    "{message}\n(template {})",
+                    crate::templates::TemplateCatalog::site(definition)
+                )
+            })
+        })?;
         let mut fresh = VarStack::new();
         fresh.set_redactor(world.vars.redactor());
         let saved = std::mem::replace(&mut world.vars, fresh);
@@ -73,6 +83,12 @@ pub(super) fn run_template<'a>(
         // parameter is marked here and registered with the redactor there.
         for (param, value) in definition.compiled.params.iter().zip(args.caps) {
             bind_parameter(world, param, value);
+        }
+        for (name, value, secret) in imported {
+            world.vars.set(&name, value);
+            if secret {
+                world.vars.mark_secret(&name);
+            }
         }
         // Interpolated in the caller's scope by `prepare`; `refuse_attached`
         // has matched its presence to the declaration. gherkin keeps the
@@ -115,6 +131,7 @@ pub(super) fn run_template<'a>(
                 .iter()
                 .map(|p| p.name.as_str())
                 .chain(definition.docstring.as_deref())
+                .chain(definition.imports.iter().map(String::as_str))
                 .collect();
             exports(world, &definition.exports, &definition.step, &parameters)
         } else {
@@ -143,10 +160,33 @@ pub(super) fn run_template<'a>(
     })
 }
 
+/// What `@imports(a,b)` names, read from the caller's scope as a `<<name>>`
+/// there would read it, as `(name, value, secret)`.
+fn read_imports(
+    world: &World,
+    names: &[String],
+    template: &str,
+) -> Result<Vec<(String, String, bool)>, StepError> {
+    names
+        .iter()
+        .map(|name| {
+            world
+                .vars
+                .get(name)
+                .map(|value| (name.clone(), value.to_string(), world.vars.is_secret(name)))
+                .ok_or_else(|| {
+                    StepError::input(format!(
+                        "template {template:?}: declared import {name:?}, but the variable is not set in the caller"
+                    ))
+                })
+        })
+        .collect()
+}
+
 /// What `@exports(a,b,*)` names, as `(name, value, secret)`. A name that is
 /// not set is an error; a glob takes every variable with that prefix except
-/// the `parameters` (an explicit parameter name is refused when the template
-/// is loaded).
+/// the `parameters` and the imports (an explicit parameter name is refused when
+/// the template is loaded).
 pub(super) fn exports(
     world: &World,
     names: &[String],

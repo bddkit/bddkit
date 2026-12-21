@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 mod line_sel;
 pub(crate) mod source;
 mod template_rows;
-pub use template_rows::{TemplateRow, docstring_name, docstring_of};
+pub use template_rows::{TemplateRow, docstring_name, docstring_of, imports_name, imports_of};
 mod tag_filter;
 pub use tag_filter::TagFilter;
 

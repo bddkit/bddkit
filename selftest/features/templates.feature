@@ -32,3 +32,9 @@ Feature: a step template keeps a secret masked in the caller's output
     And the command output contains "(template selftest/fixtures/templates/steps/nested.feature:4)"
     When I run the command "grep -c '^(template selftest/fixtures/templates/steps/nested.feature:' selftest/out/templates.xml"
     Then the command output contains "2"
+
+  Scenario: a secret a template imports from its caller is *** in the console
+    When I run the command "${BDDKIT_BIN:-target/debug/bddkit} run --config selftest/fixtures/templates/bddkit.yaml selftest/fixtures/templates/features/imports.feature"
+    Then the command exit code is 1
+    And the command output contains "actual:   ***"
+    And the command output does not contain "imported-secret-value-58"

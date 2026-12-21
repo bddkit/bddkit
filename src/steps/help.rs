@@ -72,6 +72,9 @@ pub struct StepRow {
     pub params: Option<Vec<ParamRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exports: Option<Vec<String>>,
+    /// The caller variables a template reads (`@imports`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imports: Option<Vec<String>>,
     /// A template's own `@requires` tags, as `env:NAME` or `cmd:NAME`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<Vec<String>>,
@@ -115,6 +118,7 @@ impl StepRow {
             line: None,
             params: None,
             exports: None,
+            imports: None,
             requires: None,
             docstring: None,
         }
@@ -161,6 +165,7 @@ pub fn template_rows(catalog: &crate::templates::TemplateCatalog) -> Vec<StepRow
                 &def.exports,
             );
             row.requires = Some(requires);
+            row.imports = Some(def.imports.clone());
             row.docstring.clone_from(&def.docstring);
             row
         })
@@ -218,6 +223,7 @@ fn call_row(
                 .collect(),
         ),
         exports: Some(exports.to_vec()),
+        imports: None,
         requires: None,
         docstring: None,
     }
@@ -288,6 +294,7 @@ pub fn plugin_rows(
             line: None,
             params: None,
             exports: None,
+            imports: None,
             requires: None,
             docstring: None,
         });

@@ -33,6 +33,7 @@ mod steps_and_macros;
 mod steps_list;
 mod template_docstring;
 mod template_exports;
+mod template_imports;
 mod template_runs;
 mod templates;
 
