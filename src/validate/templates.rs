@@ -137,11 +137,13 @@ pub(crate) fn check_rows(reg: &Registry, lf: &LoadedFeature, filter: &TagFilter)
                 problem(step.line, message);
             }
         }
+        let imports = crate::feature::imports_name(sc);
         let names: BTreeSet<&str> = compiled
             .params
             .iter()
             .map(|p| p.name.as_str())
             .chain(docstring.as_deref())
+            .chain(imports.iter().map(String::as_str))
             .collect();
         for block in &sc.examples {
             let Some(header) = block.table.as_ref().and_then(|t| t.rows.first()) else {
@@ -156,7 +158,7 @@ pub(crate) fn check_rows(reg: &Registry, lf: &LoadedFeature, filter: &TagFilter)
                 problem(
                     at,
                     format!(
-                        "Examples column {column:?} is not a parameter or the @docstring of {:?}",
+                        "Examples column {column:?} is not a parameter, the @docstring or an @imports of {:?}",
                         sc.name
                     ),
                 );
@@ -165,7 +167,7 @@ pub(crate) fn check_rows(reg: &Registry, lf: &LoadedFeature, filter: &TagFilter)
                 problem(
                     at,
                     format!(
-                        "Examples has no column for <{name}> of {:?}; a parameter or the @docstring needs one to run on its own",
+                        "Examples has no column for <{name}> of {:?}; a parameter, the @docstring or an @imports needs one to run on its own",
                         sc.name
                     ),
                 );

@@ -26,6 +26,8 @@ pub struct TemplateDef {
     /// The name as a Cucumber Expression whose untyped parameters are `any`.
     pub compiled: Compiled,
     pub exports: Vec<String>,
+    /// The caller's variables the template reads (`@imports`).
+    pub imports: Vec<String>,
     /// The variable the caller's doc string goes into (`@docstring(<name>)`);
     /// `None` for a template that takes no doc string.
     pub docstring: Option<String>,
@@ -116,12 +118,22 @@ impl TemplateCatalog {
                 .map_err(|error| format!("invalid template name in {at}: {error}"))?;
             let exports = crate::feature::exports_of(feature, sc.scenario)?;
             let docstring = crate::feature::docstring_of(feature, sc.scenario)?;
+            let imports = crate::feature::imports_of(feature, sc.scenario)?;
             if let Some(name) = docstring
                 .as_ref()
                 .filter(|name| compiled.params.iter().any(|p| p.name == **name))
             {
                 return Err(format!(
                     "{at}: @docstring({name}) is also a parameter of {:?}",
+                    sc.scenario.name
+                ));
+            }
+            if let Some(name) = imports.iter().find(|name| {
+                compiled.params.iter().any(|p| p.name == **name)
+                    || docstring.as_ref() == Some(*name)
+            }) {
+                return Err(format!(
+                    "{at}: @imports({name}) is a parameter or the @docstring variable of {:?}; the call binds it",
                     sc.scenario.name
                 ));
             }
@@ -139,6 +151,7 @@ impl TemplateCatalog {
                 step: sc.scenario.name.clone(),
                 compiled,
                 exports,
+                imports,
                 docstring,
                 file: feature.path.clone(),
                 real: real(&feature.path),

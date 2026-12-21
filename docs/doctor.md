@@ -6,7 +6,7 @@
 - the plugin lock file and ABI versions;
 - macro conflicts and cycles;
 - step templates: the folders, conflicts between names, cycles, and the body of every template (a problem in one that a scenario calls is a failed row, in one nobody calls a `!` row);
-- the `Examples` rows of every template file, as `run` checks them when the file is run on its own (columns equal to the parameters plus the `@docstring` name, each cell of its parameter's type): a `!` row at the `Examples` line or the row, whether or not a scenario calls the template;
+- the `Examples` rows of every template file, as `run` checks them when the file is run on its own (columns equal to the parameters plus the `@docstring` and `@imports` names, each cell of its parameter's type): a `!` row at the `Examples` line or the row, whether or not a scenario calls the template;
 - a `templates` folder that overlaps `paths`;
 - undefined steps, and plugin steps a plugin's `validate_step` refuses;
 - malformed `@priority`/`@serial`/`@requires` tags, and an unmet `@requires` (a warning, a failure under `fail_on_skip`);

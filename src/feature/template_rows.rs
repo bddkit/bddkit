@@ -14,6 +14,8 @@ pub struct TemplateRow {
     pub cells: Vec<(String, String)>,
     /// The `@docstring` variable, whose value is the cell of that column.
     pub docstring: Option<String>,
+    /// The `@imports` variables, whose values are the cells of those columns.
+    pub imports: Vec<String>,
 }
 
 /// The scenario name with each parameter replaced by its cell, and a `secret`
@@ -45,6 +47,7 @@ pub(super) fn expand(sc: &gherkin::Scenario) -> Vec<ExpandedScenario> {
     };
     let steps: Vec<_> = sc.steps.iter().map(to_step).collect();
     let docstring = docstring_name(sc);
+    let imports = imports_name(sc);
     let row = |cells: Vec<(String, String)>, example, examples_line| ExpandedScenario {
         name: row_name(&compiled, &cells),
         line: sc.position.line,
@@ -57,10 +60,11 @@ pub(super) fn expand(sc: &gherkin::Scenario) -> Vec<ExpandedScenario> {
             compiled: Arc::clone(&compiled),
             cells,
             docstring: docstring.clone(),
+            imports: imports.clone(),
         }),
     };
     if sc.examples.is_empty() {
-        return if compiled.params.is_empty() && docstring.is_none() {
+        return if compiled.params.is_empty() && docstring.is_none() && imports.is_empty() {
             vec![row(Vec::new(), None, None)]
         } else {
             Vec::new()
@@ -120,6 +124,55 @@ pub fn docstring_name(sc: &gherkin::Scenario) -> Option<String> {
         .map(|c| c[1].trim().to_string())
 }
 
+static IMPORTS_TAG: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| crate::constant::regex(r"^imports\((.*)\)$"));
+
+/// The caller variables a template reads, from `@imports(a,b)`. Every tag
+/// contributes; a name is a plain variable name, so an empty one and a glob
+/// are refused: a glob would hide the dependency the tag is there to show.
+pub fn imports_of(lf: &LoadedFeature, sc: &gherkin::Scenario) -> Result<Vec<String>, String> {
+    let at = format!("{}:{}", display_path(&lf.path), sc.position.line);
+    let mut out: Vec<String> = Vec::new();
+    for tag in &sc.tags {
+        let Some(c) = IMPORTS_TAG.captures(strip_at(tag)) else {
+            continue;
+        };
+        for name in c[1].split(',').map(str::trim) {
+            if name.is_empty() {
+                return Err(format!("{at}: @imports() tag has an empty name"));
+            }
+            if name.contains('*') {
+                return Err(format!(
+                    "{at}: @imports({name}) is a glob; name each variable the template reads"
+                ));
+            }
+            if !NAME.is_match(name) {
+                return Err(format!("{at}: @imports({name}) needs a variable name"));
+            }
+            if !out.iter().any(|seen| seen == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The `@imports` names of a scenario the catalog has already validated.
+pub fn imports_name(sc: &gherkin::Scenario) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in &sc.tags {
+        let Some(c) = IMPORTS_TAG.captures(strip_at(tag)) else {
+            continue;
+        };
+        for name in c[1].split(',').map(str::trim) {
+            if !out.iter().any(|seen| seen == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
 impl LoadedFeature {
     pub fn is_template(&self) -> bool {
         self.template
@@ -133,10 +186,12 @@ impl LoadedFeature {
             .map(|r| r.scenario)
             .find(|sc| sc.position.line == line)?;
         let compiled = compiled(sc)?;
-        let takes = !compiled.params.is_empty() || docstring_name(sc).is_some();
+        let takes = !compiled.params.is_empty()
+            || docstring_name(sc).is_some()
+            || !imports_name(sc).is_empty();
         (takes && sc.examples.is_empty()).then(|| {
             format!(
-                "{}:{line}: the template {:?} takes parameters or a doc string and has no Examples, so it cannot run on its own; it runs when a scenario calls it",
+                "{}:{line}: the template {:?} takes parameters, a doc string or imports and has no Examples, so it cannot run on its own; it runs when a scenario calls it",
                 display_path(&self.path),
                 sc.name
             )
@@ -167,5 +222,28 @@ mod tests {
                 .unwrap_err()
                 .contains("one @docstring")
         );
+    }
+
+    #[test]
+    fn imports_are_read_merged_and_a_bad_name_is_refused() {
+        let read = |tags: &str| {
+            let src =
+                format!("Feature: f\n  {tags}\n  Scenario: s\n    Then the response code is 200\n");
+            let lf = LoadedFeature::from_text(PathBuf::from("t.feature"), &src).expect("parses");
+            imports_of(&lf, &lf.feature.scenarios[0])
+        };
+        assert_eq!(
+            read("@imports(a,b) @imports(b,c)"),
+            Ok(vec!["a".into(), "b".into(), "c".into()])
+        );
+        assert_eq!(read("@smoke"), Ok(vec![]));
+        assert!(
+            read("@imports()")
+                .unwrap_err()
+                .contains("t.feature:3: @imports() tag has an empty name")
+        );
+        assert!(read("@imports(a,,b)").is_err());
+        assert!(read("@imports(a_*)").unwrap_err().contains("glob"));
+        assert!(read("@imports(1x)").unwrap_err().contains("variable name"));
     }
 }

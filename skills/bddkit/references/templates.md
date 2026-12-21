@@ -32,10 +32,11 @@ Given I register a buyer "anna@x.test" with password "<<anna_secret>>"
 
 - In a template only `<<var>>` is a variable. `<x>` is plain text: a template file has no Outline expansion, so it is never replaced.
 - The name is a Cucumber Expression: `{name}` (any text), `{name:type}`, `{name:secret}`. In quotes write `"{name:text}"`. The body reads a parameter as `<<name>>`.
-- A template is isolated. It sees its parameters and what its `Background` sets, nothing of the caller's variables. A macro body does see them, so when moving a macro to a template, make each variable it reads a parameter.
-- `@exports(a,b,*)` is the only way back. A parameter (and the `@docstring` variable) never comes back: a glob skips it and `@exports(<parameter>)` is exit 2. Plugin state (selected instance, last response) is shared.
+- A template is isolated. It sees its parameters and what its `Background` sets, and the caller's variables its `@imports` names, nothing else. A macro body sees all of them, so when moving a macro to a template, make each variable it reads a parameter or an `@imports` name.
+- `@exports(a,b,*)` is the only way back. A parameter, an import and the `@docstring` variable never come back through a glob: it skips them and `@exports(<parameter>)` is exit 2. Plugin state (selected instance, last response) is shared.
+- `@imports(a,b)` lists the caller's variables the template reads (a secret stays secret). An unset one fails the call with class `input` before the `Background`; changes do not flow back (add `@exports`). An empty name, a glob, or a parameter/`@docstring` name is exit 2. A standalone run needs an `Examples` column for each import.
 - A call takes no table. A doc string needs `@docstring(<name>)` on the template, and the doc string arrives as `<<name>>`.
 - Keep template folders out of `paths`: an overlap is exit 2. Folders are walked recursively, so one entry `steps/` holding per-environment subfolders takes every environment and the same step text twice is exit 2. Use `steps/env/${APP_ENV}/` in the config, and `--env <name>` to run a template of another environment.
-- Run a template alone with `bddkit run steps/auth.feature`. It needs no parameters or an `Examples` table, whose columns are the parameters (plus the `@docstring` name) and whose cells may use `<<unique()>>`.
+- Run a template alone with `bddkit run steps/auth.feature`. It needs no parameters or an `Examples` table, whose columns are the parameters (plus the `@docstring` and `@imports` names) and whose cells may use `<<unique()>>`.
 - `@requires` on a template is inherited by whoever calls it.
-- `bddkit steps list templates` (`--json`, `--env <name>`) lists them with `file:line`, parameters, `exports` and `requires`; the first line of the text under `Scenario:` is the description `-v` shows. `bddkit doctor` checks every body.
+- `bddkit steps list templates` (`--json`, `--env <name>`) lists them with `file:line`, parameters, `exports`, `imports` and `requires`; the first line of the text under `Scenario:` is the description `-v` shows. `bddkit doctor` checks every body.
