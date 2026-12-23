@@ -144,6 +144,7 @@ impl World {
         self.debug = false;
         self.pending_options = None;
         self.plugins.reset();
+        self.vars.reset_clock();
     }
 }
 

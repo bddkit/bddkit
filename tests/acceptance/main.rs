@@ -10,6 +10,7 @@ mod call_graph;
 #[path = "../common/mod.rs"]
 mod common;
 mod config_discovery;
+mod dates;
 mod doctor;
 mod env_local_from;
 mod events;

@@ -2,7 +2,9 @@
 //! `main.rs`; none reorders it or changes what the run does between them.
 
 use super::{Interrupts, RunArgs, env_var};
-use crate::{config, events, feature, privacy, report, runner, select, telemetry, validate};
+use crate::{
+    config, events, feature, privacy, report, runner, select, telemetry, unique, validate, vars,
+};
 use anyhow::Result;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -203,6 +205,22 @@ pub(super) fn write_reports(
         return 2;
     }
     code
+}
+
+/// Starts the stream, if there is one, and fixes the time `<<run_now()>>`
+/// reads: the one `run_started` reports.
+pub(super) fn start_events(
+    file: Option<std::fs::File>,
+    generator: &unique::Generator,
+) -> Option<events::Events> {
+    let events = file.map(events::Events::start);
+    let started = events.as_ref().map(events::Events::started_unix_ms);
+    generator.set_run_started(
+        started
+            .and_then(|ms| i64::try_from(ms).ok())
+            .unwrap_or_else(vars::clock::now_ms),
+    );
+    events
 }
 
 /// Ends the event stream with `code`, after the reports, so `exit` is the code

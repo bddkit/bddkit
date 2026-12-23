@@ -41,13 +41,6 @@ fn a_marker_like_line_gets_one_leading_space_and_nothing_else_changes() {
 }
 
 #[test]
-fn the_time_is_rfc_3339_utc() {
-    assert_eq!(rfc3339(0), "1970-01-01T00:00:00.000Z");
-    assert_eq!(rfc3339(1_760_000_000_123), "2025-10-09T08:53:20.123Z");
-    assert_eq!(rfc3339(951_782_400_000), "2000-02-29T00:00:00.000Z");
-}
-
-#[test]
 fn shell_quotes_only_what_needs_it() {
     assert_eq!(shell("report.md"), "report.md");
     assert_eq!(shell("my report.md"), "'my report.md'");

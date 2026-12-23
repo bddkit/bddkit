@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -45,6 +46,8 @@ pub struct Generator {
     run_id: String,
     epoch_micros: u64,
     counter: AtomicU64,
+    /// What `<<run_now()>>` reads: the absolute time of `run_started`.
+    run_started_ms: OnceLock<i64>,
 }
 
 impl Generator {
@@ -68,11 +71,21 @@ impl Generator {
             run_id: format!("{}{}", base36_pad(secs, 6), base36_pad(rand, 6)),
             epoch_micros: micros,
             counter: AtomicU64::new(0),
+            run_started_ms: OnceLock::new(),
         }
     }
 
     pub fn run_id(&self) -> &str {
         &self.run_id
+    }
+
+    /// Set once, before the first file runs; the first call wins.
+    pub fn set_run_started(&self, unix_ms: i64) {
+        let _ = self.run_started_ms.set(unix_ms);
+    }
+
+    pub fn run_started(&self) -> i64 {
+        *self.run_started_ms.get_or_init(crate::vars::clock::now_ms)
     }
 
     pub fn next(&self, kind: UniqueKind) -> String {

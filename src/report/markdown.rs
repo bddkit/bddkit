@@ -132,28 +132,6 @@ fn duration(us: u64) -> String {
     }
 }
 
-/// RFC 3339, UTC, from the stream's milliseconds (days-to-civil, H. Hinnant).
-fn rfc3339(ms: u64) -> String {
-    let days = i64::try_from(ms / 86_400_000).unwrap_or(0);
-    let rest = ms % 86_400_000;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        rest / 3_600_000,
-        rest / 60_000 % 60,
-        rest / 1_000 % 60,
-        rest % 1_000
-    )
-}
-
 /// Single-quoted for `sh`, unless the text is plainly safe.
 fn shell(text: &str) -> String {
     let plain = !text.is_empty()
@@ -309,7 +287,10 @@ fn front_matter(doc: &mut Doc, ctx: &Ctx<'_>, total: usize) {
     doc.raw(format!("run_id: {}", quoted(&run.run_id)));
     doc.raw(format!("bddkit: {}", quoted(&run.bddkit)));
     if run.started_at_unix_ms > 0 {
-        doc.raw(format!("started_at: {}", rfc3339(run.started_at_unix_ms)));
+        doc.raw(format!(
+            "started_at: {}",
+            crate::vars::clock::rfc3339_ms(i64::try_from(run.started_at_unix_ms).unwrap_or(0))
+        ));
     }
     if let Some(done) = &run.finished {
         doc.raw(format!("duration_ms: {}", done.duration_ms));

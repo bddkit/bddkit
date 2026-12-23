@@ -8,7 +8,6 @@ use crate::feature::ExpandedStep;
 use crate::steps::expression::Param;
 use crate::steps::{Args, Registry};
 use crate::unique::Generator;
-use crate::vars::VarStack;
 use crate::world::World;
 use std::future::Future;
 use std::pin::Pin;
@@ -76,8 +75,7 @@ pub(super) fn run_template<'a>(
                 )
             })
         })?;
-        let mut fresh = VarStack::new();
-        fresh.set_redactor(world.vars.redactor());
+        let fresh = world.vars.child();
         let saved = std::mem::replace(&mut world.vars, fresh);
         // `resolve` has checked each value against its type; a `secret`
         // parameter is marked here and registered with the redactor there.

@@ -1,7 +1,10 @@
+pub(crate) mod clock;
+
 use crate::privacy::Redactor;
 use crate::unique::{Generator, parse_kind};
+use clock::Scope;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, OnceLock};
 
 /// Frame stack: reads look downward, writes always go to the top.
 /// The runner creates one frame per feature file; macro frames arrive in M3.
@@ -15,6 +18,9 @@ pub struct VarStack {
     /// handle on the file's set, so an `I include` that swaps this whole stack
     /// hands the same one to its replacement.
     redactor: Redactor,
+    /// The one reading behind `<<now()>>` and `<<today()>>`, taken at first
+    /// use. Shared with every scope a call opens, like `redactor`.
+    scenario_now: Arc<OnceLock<i64>>,
 }
 
 impl VarStack {
@@ -24,15 +30,35 @@ impl VarStack {
             globals: HashMap::new(),
             secret_names: std::collections::HashSet::default(),
             redactor: Redactor::disabled(),
+            scenario_now: Arc::default(),
+        }
+    }
+
+    /// The empty scope of an include, a template call or a template row: it
+    /// keeps the file's redactor and the scenario's clock reading.
+    pub fn child(&self) -> Self {
+        Self {
+            redactor: self.redactor.clone(),
+            scenario_now: Arc::clone(&self.scenario_now),
+            ..Self::new()
+        }
+    }
+
+    /// A new scenario reads the clock again.
+    pub fn reset_clock(&mut self) {
+        self.scenario_now = Arc::default();
+    }
+
+    fn reading(&self, scope: Scope, generator: &Generator) -> i64 {
+        match scope {
+            Scope::Scenario => *self.scenario_now.get_or_init(clock::now_ms),
+            Scope::Live => clock::now_ms(),
+            Scope::Run => generator.run_started(),
         }
     }
 
     pub fn set_redactor(&mut self, redactor: Redactor) {
         self.redactor = redactor;
-    }
-
-    pub fn redactor(&self) -> Redactor {
-        self.redactor.clone()
     }
 
     pub fn get(&self, name: &str) -> Option<&str> {
@@ -171,6 +197,23 @@ pub fn is_whole_slot(text: &str) -> bool {
 
 static SLOT: LazyLock<regex::Regex> = LazyLock::new(|| crate::constant::regex(PLACEHOLDER));
 
+/// The check before a run of the date slots in text that will be
+/// interpolated: their arguments are written in the slot, so a wrong one is
+/// known without a value.
+pub fn check_dates<'a>(texts: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    for slot in texts.into_iter().flat_map(|text| SLOT.find_iter(text)) {
+        let inner = &slot.as_str()[2..slot.len() - 2];
+        let Some((name, rest)) = inner.split_once('(') else {
+            continue;
+        };
+        let args = &rest[..rest.len() - 1];
+        if let Some(value) = clock::evaluate(name, args, |_| clock::now_ms()) {
+            value?;
+        }
+    }
+    Ok(())
+}
+
 /// Substitutes `<<…>>`. Applied ONLY to arguments, doc strings, and table
 /// cells — never to the whole step text, or pre-run validation would be impossible.
 pub fn interpolate(input: &str, vars: &VarStack, generator: &Generator) -> Result<String, String> {
@@ -209,7 +252,8 @@ pub fn interpolate_with(
                 .get(n)
                 .ok_or_else(|| format!("variable {n:?} is not set"))?
                 .to_string(),
-            (n, Some(_)) => return Err(format!("unknown function {n:?}")),
+            (n, Some(args)) => clock::evaluate(n, args, |scope| vars.reading(scope, generator))
+                .unwrap_or_else(|| Err(format!("unknown function {n:?}")))?,
         };
         out.push_str(&value);
         resolved.push((inner.to_string(), value));
@@ -496,5 +540,38 @@ mod tests {
             1,
             "a capture group would shift a step's positional captures"
         );
+    }
+
+    #[test]
+    fn now_is_the_scenario_reading_and_live_now_is_not() {
+        let mut s = VarStack::new();
+        s.scenario_now.set(86_400_000).unwrap();
+        let g = generator();
+        g.set_run_started(2 * 86_400_000);
+        let text = "<<now(date)>> <<today()>> <<run_today()>>";
+        assert_eq!(
+            interpolate(text, &s.child(), &g).unwrap(),
+            "1970-01-02 1970-01-02 1970-01-03"
+        );
+        assert_ne!(
+            interpolate("<<live_today()>>", &s, &g).unwrap(),
+            "1970-01-02"
+        );
+        s.reset_clock();
+        assert_ne!(interpolate("<<today()>>", &s, &g).unwrap(), "1970-01-02");
+    }
+
+    #[test]
+    fn a_reading_first_taken_in_a_child_scope_is_the_callers_too() {
+        let s = VarStack::new();
+        let text = interpolate("<<now(unix_ms)>>", &s.child(), &generator()).unwrap();
+        assert_eq!(s.scenario_now.get().map(ToString::to_string), Some(text));
+    }
+
+    #[test]
+    fn a_date_name_without_parentheses_is_a_variable() {
+        let mut s = VarStack::new();
+        s.set("now", "mine".into());
+        assert_eq!(interpolate("<<now>>", &s, &generator()).unwrap(), "mine");
     }
 }

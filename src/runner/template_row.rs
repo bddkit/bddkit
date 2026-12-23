@@ -4,7 +4,7 @@
 use super::template_call::{bind_parameter, exports};
 use crate::failure::FailureKind;
 use crate::feature::{ExpandedScenario, LoadedFeature, TemplateRow};
-use crate::vars::{VarStack, interpolate_with};
+use crate::vars::interpolate_with;
 use crate::world::World;
 
 /// Replaces the scenario's variables with the row's parameters. Every cell is
@@ -23,11 +23,9 @@ pub(super) fn bind(
 }
 
 fn bind_row(world: &mut World, row: &TemplateRow) -> Option<(String, FailureKind)> {
-    let mut fresh = VarStack::new();
-    fresh.set_redactor(world.vars.redactor());
-    world.vars = fresh;
+    world.vars = world.vars.child();
     let generator = std::sync::Arc::clone(&world.generator);
-    let empty = VarStack::new();
+    let empty = world.vars.child();
     let mut values = Vec::new();
     let mut failed = None;
     for param in &row.compiled.params {

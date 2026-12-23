@@ -4,7 +4,7 @@ Variables live for the whole feature file, so a later scenario can read what an 
 
 ## Built-in values
 
-A slot with one of these names is filled by bddkit, not from your variables. The names are reserved: they are resolved before your own variables, so a variable you set called `run_id` (plausible, if you extract one from a column) cannot be read through `<<run_id>>`.
+A slot with one of these names is filled by bddkit, not from your variables. A name with parentheses is always a function. `run_id` and `null`, written without them, are reserved: they are resolved before your own variables, so a variable you set called `run_id` (plausible, if you extract one from a column) cannot be read through `<<run_id>>`.
 
 | Slot | Value |
 |---|---|
@@ -12,6 +12,7 @@ A slot with one of these names is filled by bddkit, not from your variables. The
 | `<<unique(number)>>` | A number unique within the run: the Unix time the run started, in microseconds, plus a counter. It does not carry the run prefix. |
 | `<<run_id>>` | The run's prefix that every `<<unique()>>` token carries. See [Cleaning up what a run created](#cleaning-up-what-a-run-created). |
 | `<<uuid()>>` | A new UUID version 7 (time-ordered) on every occurrence, lowercase and hyphenated: `0193b5a0-7c2e-7d3f-9a1b-2c4d5e6f7a8b`. |
+| `<<now()>>`, `<<today()>>` | The date and time, one reading per scenario. `live_now`, `live_today`, `run_now`, `run_today`, shifts, formats and offsets: [dates.md](dates.md). |
 | `<<null>>` | A null value. The `db` plugin writes it as SQL `NULL`; the event stream shows it as JSON `null`. |
 
 The prefix is drawn once per process and the counter only grows, so two tokens of one run never collide. Any other name followed by parentheses is an error: `unknown function`.

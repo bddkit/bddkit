@@ -392,6 +392,13 @@ impl Registry {
         self.plugins.as_ref()?.step_spec(lib, step)
     }
 
+    /// The step's doc string reaches its plugin as written: no slot in it is
+    /// ever replaced.
+    pub fn takes_raw_docstring(&self, target: &StepTarget) -> bool {
+        matches!(*target, StepTarget::Plugin { lib, step, .. }
+            if self.plugin_step(lib, step).is_some_and(|spec| spec.raw_docstring))
+    }
+
     #[cfg(test)]
     pub fn new() -> Result<Self, String> {
         Self::with_macros(MacroCatalog::default())
