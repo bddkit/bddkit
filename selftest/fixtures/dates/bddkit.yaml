@@ -1,0 +1,3 @@
+# Uses every date function and expects to pass.
+paths: [features]
+resources: {}

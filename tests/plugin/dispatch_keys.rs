@@ -81,6 +81,16 @@ fn a_raw_docstring_step_receives_its_text_uninterpolated() {
 }
 
 #[test]
+fn a_date_slot_in_a_raw_docstring_is_not_checked() {
+    let dir = project(
+        "raw-date",
+        "Feature: f\n  Scenario: s\n    When I echo the raw doc string:\n      \"\"\"\n      <<now(banana)>>\n      \"\"\"\n",
+        "",
+    );
+    assert_green(&run(&dir));
+}
+
+#[test]
 fn an_ordinary_plugin_doc_string_is_still_interpolated() {
     let dir = project(
         "plain-doc",

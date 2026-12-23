@@ -22,7 +22,6 @@ pub mod requires;
 mod results;
 
 use crate::unique::Generator;
-use crate::vars::VarStack;
 use crate::world::World;
 use anyhow::Result;
 use end_hooks::reset_failure;
@@ -67,11 +66,7 @@ fn resolve(
     let include = load_if_include(target, &caps, source);
     // A plugin step may ask for its doc string untouched: a script is code,
     // and a value spliced into code can change what the code is.
-    let raw_docstring = matches!(
-        target,
-        StepTarget::Plugin { lib, step, .. }
-            if reg.plugin_step(lib, step).is_some_and(|spec| spec.raw_docstring)
-    );
+    let raw_docstring = reg.takes_raw_docstring(&target);
     let interpolated = include
         .is_none()
         .then(|| {
@@ -412,8 +407,7 @@ fn run_include<'a>(
 
         let background = included.background_steps(rule);
 
-        let mut fresh = VarStack::new();
-        fresh.set_redactor(world.vars.redactor());
+        let fresh = world.vars.child();
         let saved = std::mem::replace(&mut world.vars, fresh);
         for (name, value) in &with_values {
             world.vars.set(name, value.clone());

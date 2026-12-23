@@ -1297,7 +1297,7 @@ async fn run_suite(cli: RunArgs, probe: &mut telemetry::RunProbe) -> Result<i32>
     probe.stage = None;
     probe.started = true;
     println!("run {}", generator.run_id());
-    let events = events_file.map(events::Events::start);
+    let events = suite::start_events(events_file, &generator);
     if let Some(events) = &events {
         let started = suite::Started {
             cli: &cli,

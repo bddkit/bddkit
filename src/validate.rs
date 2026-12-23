@@ -271,6 +271,9 @@ pub(crate) fn check_include_call(
     at: String,
 ) -> Result<(), String> {
     crate::include::check_literal(path_literal)?;
+    // The `with:` row is interpolated in the caller's scope.
+    let row = with_table.into_iter().flatten().skip(1).flatten();
+    crate::vars::check_dates(row.map(String::as_str))?;
     let resolved = crate::include::resolve(path_literal, base_dir)?;
     if let Some(calls) = reg.templates().calls_in(&resolved) {
         return Err(format!(
@@ -429,6 +432,7 @@ fn check_target(
         attached.docstring.is_some(),
         attached.table.is_some(),
     )?;
+    reg.check_date_args(target, caps, attached.docstring, attached.table)?;
     match *target {
         StepTarget::Macro(index) => {
             reg.walk_macro(index, chain, at.clone())?;

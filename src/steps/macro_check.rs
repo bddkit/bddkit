@@ -127,6 +127,25 @@ impl Registry {
         Ok(())
     }
 
+    /// The date slots of everything a matched step interpolates. A doc string
+    /// its plugin takes as written is left alone.
+    pub(crate) fn check_date_args(
+        &self,
+        target: &StepTarget,
+        caps: &[String],
+        docstring: Option<&str>,
+        table: Option<&[Vec<String>]>,
+    ) -> Result<(), String> {
+        let docstring = docstring.filter(|_| !self.takes_raw_docstring(target));
+        let cells = table.into_iter().flatten().flatten();
+        crate::vars::check_dates(
+            caps.iter()
+                .map(String::as_str)
+                .chain(docstring)
+                .chain(cells.map(String::as_str)),
+        )
+    }
+
     /// One macro body step: known, and valid for what it calls.
     fn check_body_step(&self, definition: &MacroDef, step: &MacroStep) -> Result<(), String> {
         let at = || {
@@ -137,7 +156,15 @@ impl Registry {
                 definition.line
             )
         };
-        match self.find(&step.text)? {
+        let found = self.find(&step.text)?;
+        if let Some((target, caps)) = &found
+            && !matches!(target, StepTarget::Builtin { id, .. } if is_include(*id))
+        {
+            // A macro body step has no table.
+            self.check_date_args(target, caps, step.docstring.as_deref(), None)
+                .map_err(|e| format!("{e}, in macro {}", at()))?;
+        }
+        match found {
             Some((StepTarget::Builtin { id, .. }, _)) if is_include(id) => {
                 if step.docstring.is_some() {
                     return Err(format!(

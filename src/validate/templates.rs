@@ -64,8 +64,7 @@ fn refuse_raw_slot(
     let slot = format!("<<{name}>>");
     let raw = matches!(
         reg.find(&step.text),
-        Ok(Some((crate::steps::StepTarget::Plugin { lib, step, .. }, _)))
-            if reg.plugin_step(lib, step).is_some_and(|spec| spec.raw_docstring)
+        Ok(Some((target, _))) if reg.takes_raw_docstring(&target)
     );
     if raw && doc.contains(&slot) {
         return Err(format!(
@@ -181,6 +180,9 @@ pub(crate) fn check_rows(reg: &Registry, lf: &LoadedFeature, filter: &TagFilter)
                 continue;
             }
             for (column, cell) in &row.cells {
+                if let Err(error) = crate::vars::check_dates([cell.as_str()]) {
+                    problem(ex.row_line.unwrap_or(block), error);
+                }
                 let param = compiled.params.iter().find(|p| p.name == *column);
                 if let Some(Err(error)) = param
                     .filter(|_| !crate::vars::is_whole_slot(cell))
