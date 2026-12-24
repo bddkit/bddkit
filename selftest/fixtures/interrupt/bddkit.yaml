@@ -1,0 +1,10 @@
+# Two exec instances. The processes of `a` ignore SIGTERM, so its cleanup takes
+# the whole grace period, and that is the window both scenarios need. `cwd` is
+# the repository root: they write their markers under selftest/out/.
+paths: [features]
+
+resources:
+  exec:
+    a: { cwd: "${PWD}", stop_grace_secs: 3 }
+    b: { cwd: "${PWD}", stop_grace_secs: 3 }
+default_exec: a
