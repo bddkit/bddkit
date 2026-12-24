@@ -5,6 +5,106 @@ use super::abi::{DispatchResult, GroupInitRequest, GroupInstance, InitRequest, O
 use super::{Plugins, undeclared};
 use crate::config::InstanceSpec;
 use anyhow::{Context, Result};
+use std::collections::BTreeMap;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+
+/// (lib index, handle): a handle is unique within one plugin but not across
+/// plugins, so the key must carry the library index.
+type Key = (usize, u64);
+
+/// Every live instance, shared and per-file alike, and the plugin calls that
+/// are creating or dropping one right now. `Plugins::shutdown` can run while
+/// files are still running (an interrupt), so the two are kept under one lock:
+/// at any moment an instance is registered, or a call counted in `in_flight`
+/// answers for it.
+#[derive(Debug, Default)]
+pub(super) struct Instances {
+    state: Mutex<State>,
+    /// Signalled when `in_flight` reaches zero.
+    idle: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// key -> (group, instance), the names a message uses.
+    live: BTreeMap<Key, (String, String)>,
+    /// Set once, by `shutdown`: nothing is created or registered afterwards.
+    closed: bool,
+    /// Inits and drops whose plugin call has not finished.
+    in_flight: usize,
+}
+
+/// One counted plugin call. The count comes down on drop, so an early return
+/// or a panic cannot leave `shutdown` waiting for a call that is over.
+#[derive(Debug)]
+struct InFlight<'a>(&'a Instances);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.in_flight -= 1;
+        if state.in_flight == 0 {
+            self.0.idle.notify_all();
+        }
+    }
+}
+
+impl Instances {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts an init that is about to start; `None` once closed.
+    fn begin_init(&self) -> Option<InFlight<'_>> {
+        let mut state = self.lock();
+        if state.closed {
+            return None;
+        }
+        state.in_flight += 1;
+        Some(InFlight(self))
+    }
+
+    /// Records a live instance; `false` if the registry closed while its init
+    /// ran, and then the caller has to drop it.
+    #[must_use]
+    fn register(&self, key: Key, name: (String, String)) -> bool {
+        let mut state = self.lock();
+        if state.closed {
+            return false;
+        }
+        state.live.insert(key, name);
+        true
+    }
+
+    /// Removes an instance that is about to be dropped and counts that drop.
+    fn begin_drop(&self, key: Key) -> Option<((String, String), InFlight<'_>)> {
+        let mut state = self.lock();
+        let name = state.live.remove(&key)?;
+        state.in_flight += 1;
+        Some((name, InFlight(self)))
+    }
+
+    /// The (group, instance) of a live handle.
+    pub(super) fn name(&self, key: Key) -> Option<(String, String)> {
+        self.lock().live.get(&key).cloned()
+    }
+
+    /// Refuses every later instance and returns the live ones.
+    fn close(&self) -> Vec<Key> {
+        let mut state = self.lock();
+        state.closed = true;
+        state.live.keys().copied().collect()
+    }
+
+    /// Blocks until no init and no drop is running.
+    fn wait_idle(&self) {
+        drop(
+            self.idle
+                .wait_while(self.lock(), |state| state.in_flight > 0)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+}
 
 impl Plugins {
     /// The one blocking entry point. Everything FFI happens here, so the caller
@@ -68,6 +168,14 @@ impl Plugins {
             self.init_request(spec)
         }
         .map_err(|error| format!("{error:#}"))?;
+        let refused = || {
+            format!(
+                "resources.{group}.{instance}: the run was interrupted, no new instance is created"
+            )
+        };
+        // Held to the end of this function: `shutdown` must not see the count
+        // at zero between the init and the instance's registration or drop.
+        let _in_flight = self.registry.begin_init().ok_or_else(refused)?;
         let created = self.libs[lib]
             .init_instance(&request)
             .map_err(|error| format!("{error:#}"))?
@@ -76,8 +184,12 @@ impl Plugins {
                 (true, None) => format!("resources.{group}: {}", failure.error),
                 (false, None) => format!("resources.{group}.{instance}: {}", failure.error),
             })?;
-        let (group, instance) = self.handle_key(group, instance);
-        self.register(lib, created, &group, &instance);
+        let name = self.handle_key(group, instance);
+        if !self.registry.register((lib, created), name.clone()) {
+            // Closed while the init ran. Nothing else knows this handle.
+            self.drop_handle((lib, created), &name);
+            return Err(refused());
+        }
         Ok(created)
     }
 
@@ -93,20 +205,14 @@ impl Plugins {
     ) -> Result<u64, String> {
         let key = self.handle_key(group, instance);
         {
-            let shared = self
-                .shared
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(handle) = shared.get(&key) {
                 return Ok(*handle);
             }
         }
         let created = self.create_instance(group, instance, lib)?;
 
-        let mut shared = self
-            .shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         // Another worker got there first: drop the loser's own instance, off
         // the lock, and answer with the winner's handle either way.
         if let Some(winner) = shared.get(&key).copied() {
@@ -114,65 +220,48 @@ impl Plugins {
             self.drop_instances(&[(lib, created)]);
             return Ok(winner);
         }
+        // A `shutdown` since the registration has already dropped `created`.
+        // Caching it leaks nothing: the plugin refuses the dead handle.
         shared.insert(key, created);
         Ok(created)
-    }
-
-    /// Records a live instance. Called on every successful `init_instance`,
-    /// whatever its ownership.
-    fn register(&self, lib: usize, handle: u64, group: &str, instance: &str) {
-        self.registry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert((lib, handle), (group.to_string(), instance.to_string()));
     }
 
     /// Drops instances a file owned. Unknown handles are ignored: `run_file`
     /// calls this on every exit path and must not care whether something else
     /// already swept them.
     pub fn drop_instances(&self, handles: &[(usize, u64)]) {
-        for (lib, handle) in handles {
-            let named = self
-                .registry
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&(*lib, *handle));
-            let Some((group, instance)) = named else {
+        for key in handles {
+            // `_in_flight` lives until the plugin has answered and any warning
+            // is printed: the handle is out of the registry by now, so the
+            // count is all that tells `shutdown` about it.
+            let Some((name, _in_flight)) = self.registry.begin_drop(*key) else {
                 continue;
             };
-            // A cleanup failure is a warning, never a scenario failure: the
-            // file's result is already decided, and turning a failed drop into
-            // a test failure would misreport the system under test.
-            match self.libs[*lib].drop_instance(*handle) {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    eprintln!(
-                        "{}",
-                        crate::privacy::mask_text(&format!(
-                            "warning: dropping {} failed: {error}",
-                            label(&group, &instance)
-                        ))
-                    );
-                }
-                Err(error) => {
-                    eprintln!(
-                        "{}",
-                        crate::privacy::mask_text(&format!(
-                            "warning: dropping {} failed: {error:#}",
-                            label(&group, &instance)
-                        ))
-                    );
-                }
-            }
+            self.drop_handle(*key, &name);
         }
+    }
+
+    /// The plugin call of a drop. A cleanup failure is a warning, never a
+    /// scenario failure: the file's result is already decided, and turning a
+    /// failed drop into a test failure would misreport the system under test.
+    fn drop_handle(&self, (lib, handle): Key, (group, instance): &(String, String)) {
+        let error = match self.libs[lib].drop_instance(handle) {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => error,
+            Err(error) => format!("{error:#}"),
+        };
+        eprintln!(
+            "{}",
+            crate::privacy::mask_text(&format!(
+                "warning: dropping {} failed: {error}",
+                label(group, instance)
+            ))
+        );
     }
 
     #[cfg(test)]
     pub(crate) fn registered_count(&self) -> usize {
-        self.registry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
+        self.registry.lock().live.len()
     }
 
     /// Resets exactly the instances the caller names, and nothing else.
@@ -189,13 +278,7 @@ impl Plugins {
     pub fn reset_instances(&self, handles: &[(usize, u64)]) -> Result<(), String> {
         let mut failure = None;
         for (lib, handle) in handles {
-            let named = self
-                .registry
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&(*lib, *handle))
-                .cloned();
-            let Some((group, instance)) = named else {
+            let Some((group, instance)) = self.registry.name((*lib, *handle)) else {
                 continue;
             };
             let error = match self.libs[*lib].reset_scenario(*handle) {
@@ -222,29 +305,21 @@ impl Plugins {
     /// panicked and lost its `World` — which is what makes a panicking file
     /// safe rather than a leak.
     ///
-    /// Call it once, after every worker has finished. It takes `&self`, so the
-    /// registry stays usable afterwards, but a `call_step` after this point
-    /// creates an instance nothing will ever drop. The single call site — after
-    /// the pool drains — is what prevents that; a flag would mean a check
-    /// inside the lock region for a hazard that cannot arise.
+    /// Called after the worker pool has drained, and by the interrupt handler
+    /// while files are still running. So it first closes the registry, which
+    /// fails every later step that needs a new instance, and at the end waits
+    /// for the inits and drops that were already in flight: an init that ends
+    /// now drops its own instance. No lock is held across a plugin call. An
+    /// init or a drop that never returns keeps it waiting; a second signal
+    /// ends the process regardless.
     pub fn shutdown(&self) {
-        // The keys are copied out, not taken: `drop_instances` removes each one
-        // itself and needs the names still there to say what it failed to drop.
-        // That makes the sweep a sequence of per-handle removals rather than one
-        // atomic take — not observable, because the worker pool has drained by
-        // the time this runs and nothing else touches the registry.
-        let live: Vec<(usize, u64)> = {
-            let registry = self
-                .registry
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            registry.keys().copied().collect()
-        };
+        let live = self.registry.close();
         self.shared
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clear();
         self.drop_instances(&live);
+        self.registry.wait_idle();
     }
 
     pub(super) fn init_request(&self, spec: &InstanceSpec) -> Result<String> {

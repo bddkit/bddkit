@@ -370,3 +370,131 @@ fn a_supplied_handle_is_used_without_creating_another() {
     assert!(result.error.unwrap_or_default().contains("2 of 3"));
     assert_eq!(plugins.registered_count(), 1, "no second instance");
 }
+
+const BOTH_MODES: [abi::Concurrency; 2] = [abi::Concurrency::Shared, abi::Concurrency::PerWorker];
+const ECHO: &str = r#"{"args":["x","n"],"debug":false}"#;
+
+/// The echo plugin with its manifest's mode replaced: the fixture declares
+/// `shared`, and its environment switch would reach every test of the process.
+fn plugins_in(mode: abi::Concurrency, instances: &[InstanceSpec]) -> Plugins {
+    let mut plugins = Plugins::load(
+        vec![entry()],
+        instances,
+        &["echo".into()],
+        1,
+        &Options::default(),
+    )
+    .expect("loads");
+    plugins.libs[0].manifest.concurrency = mode;
+    plugins
+}
+
+/// An empty directory for one test's markers.
+fn marker_dir(test: &str, mode: abi::Concurrency) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("bddkit-{test}-{mode:?}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    dir
+}
+
+fn wait_until(what: &str, holds: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !holds() {
+        assert!(std::time::Instant::now() < deadline, "never saw {what}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn no_instance_is_created_after_a_shutdown() {
+    for mode in BOTH_MODES {
+        let plugins = plugins_in(
+            mode,
+            &[instance("a", Some("p-")), instance("b", Some("o-"))],
+        );
+        plugins
+            .call_step("echo", "a", 0, 0, ECHO, None)
+            .expect("dispatch");
+        plugins.shutdown();
+        // `a` was live and has just been dropped, `b` was never used.
+        for name in ["a", "b"] {
+            let error = plugins
+                .call_step("echo", name, 0, 0, ECHO, None)
+                .expect_err("the registry is closed");
+            assert!(error.contains("interrupted"), "{mode:?} {name}: {error}");
+            assert!(error.contains(&format!("resources.echo.{name}")), "{error}");
+        }
+        assert_eq!(plugins.registered_count(), 0, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_shutdown_waits_for_an_init_in_flight_and_drops_what_it_made() {
+    for mode in BOTH_MODES {
+        let dir = marker_dir("init-in-flight", mode);
+        let (started, dropped) = (dir.join("init"), dir.join("drop"));
+        let mut slow = instance("a", Some("p-"));
+        slow.config = serde_json::json!({
+            "prefix": "p-", "init_delay_ms": 1500, "init_log": started, "drop_log": dropped,
+        });
+        let plugins = plugins_in(mode, &[slow]);
+        std::thread::scope(|scope| {
+            let step = scope.spawn(|| plugins.call_step("echo", "a", 0, 0, ECHO, None));
+            wait_until("the init start", || started.exists());
+            plugins.shutdown();
+            assert!(dropped.exists(), "{mode:?}: shutdown left before the drop");
+            let error = step.join().expect("no panic").expect_err("refused");
+            assert!(error.contains("interrupted"), "{mode:?}: {error}");
+        });
+        assert_eq!(plugins.registered_count(), 0, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_shutdown_waits_for_a_drop_in_flight() {
+    for mode in BOTH_MODES {
+        let dropped = marker_dir("drop-in-flight", mode).join("drop");
+        let mut slow = instance("a", Some("p-"));
+        slow.config = serde_json::json!({
+            "prefix": "p-", "drop_delay_ms": 500, "drop_log": dropped,
+        });
+        let plugins = plugins_in(mode, &[slow]);
+        let (handle, _) = plugins
+            .call_step("echo", "a", 0, 0, ECHO, None)
+            .expect("dispatch");
+        std::thread::scope(|scope| {
+            scope.spawn(|| plugins.drop_instances(&[(0, handle)]));
+            // The handle leaves the registry before the plugin is called.
+            wait_until("the drop start", || plugins.registered_count() == 0);
+            plugins.shutdown();
+            assert!(dropped.exists(), "{mode:?}: shutdown left before the drop");
+        });
+    }
+}
+
+#[test]
+fn a_call_that_fails_or_panics_does_not_leave_the_shutdown_waiting() {
+    // No prefix: `load_collecting` keeps the refusal and the init fails.
+    let plugins = Plugins::load_collecting(
+        vec![entry()],
+        &[instance("a", None)],
+        &["echo".into()],
+        1,
+        &Options::default(),
+    )
+    .expect("the library loads");
+    plugins
+        .call_step("echo", "a", 0, 0, ECHO, None)
+        .expect_err("the init is refused");
+    let panicked = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let _in_flight = plugins.registry.begin_init();
+                panic!("in the middle of a plugin call");
+            })
+            .join()
+    });
+    assert!(panicked.is_err());
+    assert_eq!(plugins.registry.lock().in_flight, 0);
+    plugins.shutdown();
+}

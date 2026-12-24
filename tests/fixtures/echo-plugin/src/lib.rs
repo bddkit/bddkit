@@ -300,6 +300,13 @@ pub extern "C" fn bddkit_init_instance(request: *const c_char) -> *mut c_char {
             return r#"{"ok":false,"error":"echo instance requires a string \"prefix\""}"#
                 .to_string();
         };
+        // A slow init, as one that opens a session or starts a driver is. The
+        // marker is written first, so a test knows the call is in flight.
+        if let Some(path) = value["config"]["init_log"].as_str() {
+            let _ = std::fs::write(path, "init");
+        }
+        let init_delay_ms = value["config"]["init_delay_ms"].as_u64().unwrap_or(0);
+        std::thread::sleep(std::time::Duration::from_millis(init_delay_ms));
         let fail_reset = value["config"]["fail_reset"].as_bool().unwrap_or(false);
         let drop_log = value["config"]["drop_log"].as_str().map(str::to_string);
         let end_log = value["config"]["end_log"].as_str().map(str::to_string);

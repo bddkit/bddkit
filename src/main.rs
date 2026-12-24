@@ -982,7 +982,7 @@ fn load_plugins_collecting(
     // `process::exit(2)`, and the happy path alike.
     //
     // This leaks the mapping only. The instances a plugin created are still
-    // dropped through FFI by `Plugins::shutdown`, once the worker pool drains.
+    // dropped through FFI by `Plugins::shutdown`, at the end or on an interrupt.
     std::mem::forget(Arc::clone(&plugins));
     Ok(Some(plugins))
 }

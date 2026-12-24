@@ -728,7 +728,7 @@ pub async fn run_file(lf: Arc<LoadedFeature>, ctx: Arc<RunContext>) -> FileResul
     end_hooks::run(&mut world, &ctx, Hook::FileEnd, None).await;
     // Every exit path of this function, including a file whose scenarios all
     // failed. A panicking file cannot reach here — its handles stay in the
-    // registry and `Plugins::shutdown` sweeps them after the pool drains.
+    // registry and `Plugins::shutdown` sweeps them when the run ends.
     if let Some(plugins) = ctx.plugins.clone() {
         let handles = world.plugins.to_drop();
         if !handles.is_empty() {

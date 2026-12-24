@@ -69,11 +69,9 @@ pub struct Plugins {
     /// lookup that makes a shared instance shared; a `per_worker` instance is
     /// never in here, because it belongs to one file.
     shared: Mutex<BTreeMap<(String, String), u64>>,
-    /// (lib index, handle) -> (group, instance) for EVERY live instance,
-    /// shared and per-file alike. A handle is unique within one plugin but not
-    /// across plugins, so the key must carry the library index. This is what
-    /// `shutdown` sweeps, including handles a panicking file never dropped.
-    registry: Mutex<BTreeMap<(usize, u64), (String, String)>>,
+    /// EVERY live instance, shared and per-file alike. This is what `shutdown`
+    /// sweeps, including handles a panicking file never dropped.
+    registry: instances::Instances,
     /// The run's worker count, which an `init_instance` request carries.
     concurrency: usize,
     /// deprecated switch word -> the group that replaces it, over every
@@ -172,7 +170,7 @@ impl Plugins {
             refused: BTreeMap::new(),
             details: BTreeMap::new(),
             shared: Mutex::new(BTreeMap::new()),
-            registry: Mutex::new(BTreeMap::new()),
+            registry: instances::Instances::default(),
             concurrency,
             words,
             unknown_classes: Mutex::new(BTreeSet::new()),

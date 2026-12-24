@@ -445,13 +445,7 @@ impl Plugins {
             if !library.has_hook(hook) {
                 continue;
             }
-            let named = self
-                .registry
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&(*lib, *handle))
-                .cloned();
-            let Some((group, instance)) = named else {
+            let Some((group, instance)) = self.registry.name((*lib, *handle)) else {
                 continue;
             };
             let dir = artifacts.next_dir();
