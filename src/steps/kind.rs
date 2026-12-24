@@ -212,6 +212,8 @@ mod tests {
                 StepId::ExpectEventually,
                 StepId::ExpectWithinEvery,
                 StepId::ExpectWithin,
+                StepId::ExpectHoldEvery,
+                StepId::ExpectHold,
                 StepId::SetVariableGlobal,
                 StepId::SetVariable,
                 StepId::ExtractJsonFromVariableGlobal,

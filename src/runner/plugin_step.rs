@@ -1,7 +1,7 @@
-//! A step served by a plugin: one dispatch, or several while an armed
-//! eventual-assertion modifier keeps `not_yet` answers retrying.
+//! A step served by a plugin: one dispatch, or several under an armed
+//! eventual-assertion modifier.
 
-use super::{Args, DispatchRequest, Options, OptionsJson, Polling, Status};
+use super::{Args, DispatchRequest, Options, OptionsJson, PollMode, Polling, Status};
 use crate::failure::{FailureKind, StepError};
 use crate::feature::ExpandedStep;
 use crate::steps::Registry;
@@ -63,7 +63,8 @@ impl Reply {
 }
 
 /// A step served by a plugin, dispatched once, or again for as long as an
-/// armed eventual-assertion modifier keeps its `not_yet` answers retrying.
+/// armed modifier asks: `within` while it answers `not_yet`, `hold` while it
+/// passes.
 pub(super) async fn run(
     world: &mut World,
     reg: &Registry,
@@ -98,13 +99,13 @@ pub(super) async fn run(
         None
     };
     let effective = match &layer {
-        Some(layer) => base.apply(layer).map_err(StepError::input)?,
+        Some((_, layer)) => base.apply(layer).map_err(StepError::input)?,
         None => base,
     };
     let shown = reg.display_text(&step.text, &world.redactor);
     let polling = layer
         .as_ref()
-        .map(|_| Polling::new(&shown, &effective.polling));
+        .map(|(mode, _)| Polling::new(&shown, &effective.polling, *mode));
     let call = PluginCall {
         per_worker: plugins.is_per_worker(target.lib),
         workspace_dir: world
@@ -126,16 +127,42 @@ pub(super) async fn run(
     };
     let mut retry = Retry {
         effective,
-        layer,
+        layer: layer.map(|(_, layer)| layer),
         polling,
         attempts: 0,
     };
     loop {
-        let reply = plugin_attempt(world, &call, &retry).await?;
-        if settle(world, &call, &reply, &mut retry).await? {
-            return Ok(());
+        let checked = tokio::time::Instant::now();
+        // A held pass that does not end the period. Asked before the check,
+        // see `Polling::is_last`.
+        let keep = matches!(&retry.polling, Some(p) if p.mode == PollMode::Hold && !p.is_last());
+        let outcome = attempt(world, &call, &mut retry, keep).await;
+        match outcome {
+            Ok(false) => {}
+            Ok(true) => return Ok(()),
+            // Whatever went wrong under `hold` ends it.
+            Err(error) => {
+                let Some(polling) = retry.polling.as_ref().filter(|p| p.mode == PollMode::Hold)
+                else {
+                    return Err(error);
+                };
+                let n = retry.attempts + 1;
+                world.trace.attempt(n, &error.message);
+                return Err(polling.broken(checked, n, error));
+            }
         }
     }
+}
+
+/// One dispatch and what its reply means for the step, see `settle`.
+async fn attempt(
+    world: &mut World,
+    call: &PluginCall<'_>,
+    retry: &mut Retry<'_>,
+    keep: bool,
+) -> Result<bool, StepError> {
+    let reply = plugin_attempt(world, call, retry, keep).await?;
+    settle(world, call, &reply, retry, keep).await
 }
 
 /// One dispatch of a plugin step and the reading of its reply.
@@ -143,6 +170,7 @@ async fn plugin_attempt(
     world: &mut World,
     call: &PluginCall<'_>,
     retry: &Retry<'_>,
+    keep: bool,
 ) -> Result<Reply, StepError> {
     let Target {
         lib, step_index, ..
@@ -150,7 +178,7 @@ async fn plugin_attempt(
     let attempt = retry.attempts + 1;
     world
         .trace
-        .dispatching(retry.polling.is_some().then_some(attempt));
+        .dispatching(retry.polling.as_ref().map(|p| (attempt, p.mode)));
     let dispatch_dir = world.artifacts.next_dir();
     let request = serde_json::to_string(&DispatchRequest {
         instance: &call.instance,
@@ -224,8 +252,13 @@ async fn plugin_attempt(
     if matches!(result.status, Status::Passed) {
         // Variables are published only on success: an
         // intermediate observation must not leak into the
-        // scenario.
-        crate::plugin::reply::publish_vars(world, &mut result);
+        // scenario, a held pass that may still be followed
+        // by a miss included.
+        if keep {
+            crate::plugin::reply::register_vars(&world.redactor, &result);
+        } else {
+            crate::plugin::reply::publish_vars(world, &mut result);
+        }
     }
     // Printed once per reply, after everything it revealed is
     // registered, its variables included: a passing reply may
@@ -254,17 +287,26 @@ async fn plugin_attempt(
 }
 
 /// What a reply means for the step: `Ok(true)` it passed, `Err` it failed and
-/// `Ok(false)` it answered `not_yet` and the polling waited for another attempt.
+/// `Ok(false)` the polling waited for another attempt: after `not_yet` under
+/// `within`, after a pass that does not end the period under `hold`.
 async fn settle(
     world: &mut World,
     call: &PluginCall<'_>,
     reply: &Reply,
     retry: &mut Retry<'_>,
+    keep: bool,
 ) -> Result<bool, StepError> {
     let class = reply.class;
     let message = reply.result.message();
     match reply.result.status {
-        Status::Passed => Ok(true),
+        Status::Passed => match &retry.polling {
+            Some(polling) if keep => {
+                retry.attempts += 1;
+                polling.pause().await;
+                Ok(false)
+            }
+            _ => Ok(true),
+        },
         Status::Fatal => Err(reply.failure(
             world,
             StepError::new(class.unwrap_or(FailureKind::Plugin), message),
@@ -283,9 +325,9 @@ async fn settle(
                 world,
                 StepError::new(class.unwrap_or(FailureKind::Assertion), message),
             );
-            // Without an armed modifier there is no second
+            // Without an armed `within` there is no second
             // attempt, so not_yet is simply a failure.
-            if retry.polling.is_none() {
+            if !matches!(&retry.polling, Some(p) if p.mode == PollMode::Within) {
                 return Err(error);
             }
             // `options_instance` is read from the first `not_yet` only.

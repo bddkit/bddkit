@@ -500,6 +500,16 @@ fn eventual_modifiers_are_registered_as_actions() {
             StepId::ExpectWithinEvery,
             vec!["10".to_string(), "100".to_string()],
         ),
+        (
+            r#"I expect the next assertion to hold for "10" seconds"#,
+            StepId::ExpectHold,
+            vec!["10".to_string()],
+        ),
+        (
+            r#"I expect the next assertion to hold for "10" seconds, checking every "100" milliseconds"#,
+            StepId::ExpectHoldEvery,
+            vec!["10".to_string(), "100".to_string()],
+        ),
     ];
 
     for (text, expected_id, expected_caps) in cases {

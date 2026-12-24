@@ -13,6 +13,7 @@ pub use kind::{OptionsSource, StepDef, StepKind};
 use crate::failure::StepError;
 use crate::macros::{MacroCatalog, MacroDef};
 use crate::options::{OptionsLayer, PollingOptionsLayer};
+use crate::polling::PollMode;
 use crate::polling::{AttemptError, AttemptResult};
 use crate::templates::{TemplateCatalog, TemplateDef};
 use crate::world::World;
@@ -25,6 +26,8 @@ pub enum StepId {
     ExpectEventually,
     ExpectWithin,
     ExpectWithinEvery,
+    ExpectHold,
+    ExpectHoldEvery,
     // variables
     SetVariable,
     SetVariableGlobal,
@@ -81,6 +84,18 @@ pub const BUILTIN_STEPS: &[StepDef] = &[
         "general",
         r"I expect the next assertion to pass within {seconds:uint} seconds",
         "lets the next assertion retry for this long, at the configured interval",
+    ),
+    utility(
+        StepId::ExpectHoldEvery,
+        "general",
+        r"I expect the next assertion to hold for {seconds:uint} seconds, checking every {milliseconds:uint} milliseconds",
+        "makes the next assertion pass only if it holds for this long, checked at this interval",
+    ),
+    utility(
+        StepId::ExpectHold,
+        "general",
+        r"I expect the next assertion to hold for {seconds:uint} seconds",
+        "makes the next assertion pass only if it holds for this long, checked at the configured interval",
     ),
     utility(
         StepId::SetVariableGlobal,
@@ -810,41 +825,47 @@ impl Args {
     }
 }
 
+/// Arms the next assertion with a period, and an interval when one is given.
+fn arm(
+    w: &mut World,
+    mode: PollMode,
+    seconds: &str,
+    milliseconds: Option<&str>,
+) -> Result<(), StepError> {
+    let timeout_secs = parse_positive(seconds).map_err(StepError::input)?;
+    let interval_ms = milliseconds
+        .map(parse_positive)
+        .transpose()
+        .map_err(StepError::input)?;
+    if interval_ms.is_some_and(|ms| ms > timeout_secs.saturating_mul(1000)) {
+        return Err(StepError::input(
+            "polling interval_ms must not exceed timeout_secs",
+        ));
+    }
+    w.arm_options(
+        mode,
+        OptionsLayer {
+            polling: Some(PollingOptionsLayer {
+                timeout_secs: Some(timeout_secs),
+                interval_ms,
+            }),
+        },
+    );
+    Ok(())
+}
+
 /// One `match` instead of boxed futures and trait objects.
 pub async fn dispatch(w: &mut World, id: StepId, a: &Args) -> AttemptResult {
     use vars::Count;
     let result: Result<(), StepError> = match id {
         StepId::ExpectEventually => {
-            w.arm_options(OptionsLayer::default());
+            w.arm_options(PollMode::Within, OptionsLayer::default());
             Ok(())
         }
-        StepId::ExpectWithin => {
-            let timeout_secs = parse_positive(a.cap(0)).map_err(StepError::input)?;
-            w.arm_options(OptionsLayer {
-                polling: Some(PollingOptionsLayer {
-                    timeout_secs: Some(timeout_secs),
-                    interval_ms: None,
-                }),
-            });
-            Ok(())
-        }
-        StepId::ExpectWithinEvery => {
-            let timeout_secs = parse_positive(a.cap(0)).map_err(StepError::input)?;
-            let interval_ms = parse_positive(a.cap(1)).map_err(StepError::input)?;
-            if interval_ms > timeout_secs.saturating_mul(1000) {
-                Err(StepError::input(
-                    "polling interval_ms must not exceed timeout_secs",
-                ))
-            } else {
-                w.arm_options(OptionsLayer {
-                    polling: Some(PollingOptionsLayer {
-                        timeout_secs: Some(timeout_secs),
-                        interval_ms: Some(interval_ms),
-                    }),
-                });
-                Ok(())
-            }
-        }
+        StepId::ExpectWithin => arm(w, PollMode::Within, a.cap(0), None),
+        StepId::ExpectWithinEvery => arm(w, PollMode::Within, a.cap(0), Some(a.cap(1))),
+        StepId::ExpectHold => arm(w, PollMode::Hold, a.cap(0), None),
+        StepId::ExpectHoldEvery => arm(w, PollMode::Hold, a.cap(0), Some(a.cap(1))),
         StepId::SetVariable => vars::set_variable(w, a.cap(0), a.cap(1), false),
         StepId::SetVariableGlobal => vars::set_variable(w, a.cap(0), a.cap(1), true),
         StepId::VariableEquals => {
