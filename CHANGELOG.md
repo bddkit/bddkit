@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.3](https://github.com/bddkit/bddkit/compare/v0.8.2...v0.8.3) - 2026-12-24
+
+### Added
+
+- check that an assertion holds for a period
+
+### Fixed
+
+- *(plugin)* leave no plugin instance behind an interrupted run
+
+### Other
+
+- describe held assertions ([#421](https://github.com/bddkit/bddkit/pull/421))
+- *(plugin)* move the instance lifecycle out of plugin/mod.rs
+- update the plugin index's ABI map
+
 ## [0.8.2](https://github.com/bddkit/bddkit/compare/v0.8.1...v0.8.2) - 2026-12-23
 
 ### Added
