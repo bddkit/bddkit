@@ -1,6 +1,6 @@
 # Steps
 
-The core has three groups of steps. `general` holds the polling prefixes (`I expect the next assertion to pass …`), `I sleep` and `I include`. `vars` sets variables, asserts over them, extracts from them and encrypts with AES. `debug` prints and marks evidence. Every other step belongs to a plugin: the [`api` plugin](https://github.com/bddkit/bddkit-api) adds the `api` and `srp` groups (requests, response assertions, Hawk, SRP, file attachments), the [`db` plugin](https://github.com/bddkit/bddkit-db) the `db` group, and the others of the official index their own. Which plugins a suite needs follows from its `resources:`, and `bddkit plugin install` with no name fetches them.
+The core has three groups of steps. `general` holds the polling prefixes (`I expect the next assertion to pass …` and `… to hold for …`), `I sleep` and `I include`. `vars` sets variables, asserts over them, extracts from them and encrypts with AES. `debug` prints and marks evidence. Every other step belongs to a plugin: the [`api` plugin](https://github.com/bddkit/bddkit-api) adds the `api` and `srp` groups (requests, response assertions, Hawk, SRP, file attachments), the [`db` plugin](https://github.com/bddkit/bddkit-db) the `db` group, and the others of the official index their own. Which plugins a suite needs follows from its `resources:`, and `bddkit plugin install` with no name fetches them.
 
 `bddkit steps list` prints the whole vocabulary as templates, grouped by resource, with no regex:
 
@@ -31,7 +31,7 @@ A negative assertion, one that passes when something is absent or does not match
 
 A utility step prepares or waits and says nothing about the behaviour under test. `step_started` carries `utility: true` for it; a viewer may fold it away, but never a failure.
 
-The built-in utility steps are `I sleep …`, `I expect the next assertion to pass …` (the assertion after it stays visible), `set variable …`, `extract … as …`, `I encrypt … with AES …`, `I am (not) in debug mode`, `I am (not) collecting evidence`, `Show …` and `Print table:`. Variable assertions, `I include` and macro calls are not; a utility step inside a call is marked like any other.
+The built-in utility steps are `I sleep …`, `I expect the next assertion to pass …` and `… to hold for …` (the assertion after it stays visible), `set variable …`, `extract … as …`, `I encrypt … with AES …`, `I am (not) in debug mode`, `I am (not) collecting evidence`, `Show …` and `Print table:`. Variable assertions, `I include` and macro calls are not; a utility step inside a call is marked like any other.
 
 ## Describing a scenario
 

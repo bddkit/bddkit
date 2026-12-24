@@ -58,7 +58,9 @@ The host allocates a fresh unique path per dispatch but does not create the dire
 
 Every attempt is a full `bddkit_dispatch` with a fresh `artifacts_dir`. Re-observe: query again, fetch again, list the bucket again. The first answer may be the saved one, never a cached second.
 
-Without an armed modifier there is no second attempt, and `not_yet` is a failure. That is deliberate: an assertion is not implicitly eventual, and the tester opts in per step.
+The tester can also ask that an assertion keep passing: `I expect the next assertion to hold for 5 seconds`. The host then dispatches again after a `passed` reply too, fails on the first `not_yet` or `fatal`, and publishes `vars` and `global_vars` from the last `passed` reply only. A plugin needs no change: look again on every dispatch.
+
+Without an armed `pass` modifier there is no second attempt after a `not_yet`, and it is a failure. That is deliberate: an assertion is not implicitly eventual, and the tester opts in per step.
 
 ### Send an `error` with every `not_yet` and every `fatal`
 

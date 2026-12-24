@@ -32,6 +32,7 @@ A git worktree lacks the git-ignored `*.local` `.env` layers. Pass `--env-local-
 - Comments: a `#` block directly above a step is that step's comment. A `#` block followed by a blank line is a section: its first line is the title, the rest its note, and it groups the steps below it until the next section. Put a step's note right above it with no blank line, or a viewer shows it as a section.
 - A commented line that starts with a step keyword and matches a loaded step is a disabled step: it never runs. A block directly above it is the reason. Full rules: `docs/steps.md`, "Comments, disabled steps and sections".
 - Utility steps prepare or wait and assert nothing about the behaviour under test (`I sleep`, `set variable`, `extract … as …`, `Show …`); `bddkit steps list --json` marks them `utility`. A viewer may fold them away, so never put an assertion in one, and keep the checked behaviour in non-utility steps.
+- Asynchronous result: `I expect the next assertion to pass within 10 seconds` before the assertion. Something that must NOT happen: `I expect the next assertion to hold for 5 seconds` before the negative assertion; every green run waits the whole period, and it proves nothing after it. Never arm both for one assertion (exit 2), and never hold an `api` response assertion after a `POST`: each attempt sends the request again.
 - Never weaken an assertion to go green.
 
 ## Check and run

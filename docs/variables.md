@@ -48,7 +48,7 @@ A count step counts by the rule of `#`: after a key or an index, the length of t
 
 ## Failures
 
-A variable that is not set fails the step. So does a JSON step over a variable whose text is not JSON; the error names the variable and the parse error and does not report a mismatch. Every variable assertion, `should be equal to` included, fails on its first mismatch even under `I expect the next assertion to pass …`: nothing runs between two attempts, so the value cannot change and polling it would only burn the timeout.
+A variable that is not set fails the step. So does a JSON step over a variable whose text is not JSON; the error names the variable and the parse error and does not report a mismatch. Every variable assertion, `should be equal to` included, fails on its first mismatch even under `I expect the next assertion to pass …`: nothing runs between two attempts, so the value cannot change and polling it would only burn the timeout. Under `… to hold for …` a passing one waits the whole period.
 
 ## Seeing values while debugging
 
