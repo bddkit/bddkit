@@ -39,7 +39,27 @@ impl From<StepError> for AttemptError {
     }
 }
 
+/// Which way an armed modifier paces its assertion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PollMode {
+    /// Passes at the first pass.
+    Within,
+    /// Fails at the first miss, passes once the whole period went by.
+    Hold,
+}
+
+impl PollMode {
+    /// The word of the step, and `poll` in the event stream.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Within => "within",
+            Self::Hold => "hold",
+        }
+    }
+}
+
 pub struct Polling<'a> {
+    pub mode: PollMode,
     assertion: &'a str,
     started: tokio::time::Instant,
     deadline: tokio::time::Instant,
@@ -49,9 +69,10 @@ pub struct Polling<'a> {
 }
 
 impl<'a> Polling<'a> {
-    pub fn new(assertion: &'a str, options: &PollingOptions) -> Self {
+    pub fn new(assertion: &'a str, options: &PollingOptions, mode: PollMode) -> Self {
         let started = tokio::time::Instant::now();
         Self {
+            mode,
             assertion,
             started,
             deadline: started + options.timeout,
@@ -59,6 +80,43 @@ impl<'a> Polling<'a> {
             interval: options.interval,
             attempts: 0,
         }
+    }
+
+    /// Whether a held check starting now is the one that ends the period.
+    /// Asked before the check: one that starts earlier and returns later is
+    /// not the last.
+    pub fn is_last(&self) -> bool {
+        tokio::time::Instant::now() >= self.deadline
+    }
+
+    /// Sleeps between two held checks, never past the end of the period.
+    pub async fn pause(&self) {
+        let left = self
+            .deadline
+            .saturating_duration_since(tokio::time::Instant::now());
+        tokio::time::sleep(left.min(self.interval)).await;
+    }
+
+    /// The failure of a held assertion: attempt `attempt`, started at
+    /// `checked`, missed. Keeps the class of the miss.
+    pub fn broken(
+        &self,
+        checked: tokio::time::Instant,
+        attempt: u64,
+        error: StepError,
+    ) -> StepError {
+        let held = checked
+            .saturating_duration_since(self.started)
+            .min(self.timeout);
+        let period = self.timeout.as_secs();
+        error.wrap(|message| {
+            // A message of several lines keeps its own alignment.
+            let gap = if message.contains('\n') { '\n' } else { ' ' };
+            format!(
+                "held {:.1} s of {period} s, failed on attempt {attempt}:{gap}{message}",
+                held.as_secs_f64()
+            )
+        })
     }
 
     /// Takes the timeout and interval of other options. The deadline stays
@@ -106,7 +164,7 @@ mod tests {
             interval: Duration::from_millis(100),
         };
         let started = Instant::now();
-        let mut polling = Polling::new("variable assertion", &options);
+        let mut polling = Polling::new("variable assertion", &options, PollMode::Within);
 
         assert!(
             polling
@@ -140,12 +198,30 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_held_check_that_straddles_the_deadline_is_not_the_last() {
+        let options = PollingOptions {
+            timeout: Duration::from_secs(1),
+            interval: Duration::from_millis(400),
+        };
+        let started = Instant::now();
+        let polling = Polling::new("echo assertion", &options, PollMode::Hold);
+
+        tokio::time::advance(Duration::from_millis(900)).await;
+        assert!(!polling.is_last());
+        // The check takes longer than what is left of the period.
+        tokio::time::advance(Duration::from_millis(300)).await;
+        polling.pause().await;
+        assert!(polling.is_last());
+        assert_eq!(Instant::now() - started, Duration::from_millis(1200));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_timeout_keeps_the_handle_and_diagnostics_of_the_last_attempt() {
         let options = PollingOptions {
             timeout: Duration::ZERO,
             interval: Duration::from_millis(100),
         };
-        let mut polling = Polling::new("echo assertion", &options);
+        let mut polling = Polling::new("echo assertion", &options, PollMode::Within);
         let last = StepError::assertion("missing")
             .with_diagnostics(vec!["dump".into()])
             .with_handle(Some((1, 7)));

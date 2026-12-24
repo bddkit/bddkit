@@ -11,6 +11,7 @@ use crate::diagnostic::{HttpDiagnostic, SqlDiagnostic};
 use crate::failure::FailureKind;
 use crate::feature::{ExpandedScenario, LoadedFeature, ScenarioRef, display_path};
 use crate::plugin::reply::Plain;
+use crate::polling::PollMode;
 use crate::privacy::Redactor;
 use crate::steps::StepKind;
 use crate::vars::NULL_SENTINEL;
@@ -280,7 +281,7 @@ pub struct Trace {
     held: Mutex<Held>,
     /// The number of the dispatch in flight, `None` for a step that is not
     /// polled. At `step_finished` it is how many attempts the step took.
-    dispatch: Option<u64>,
+    dispatch: Option<(u64, PollMode)>,
     /// Steps started in the scenario, and how many of them were live or deferred.
     started: usize,
     live: usize,
@@ -342,7 +343,7 @@ impl Trace {
 
     /// Before every dispatch of a plugin step or of a polled built-in; `Some`
     /// for a polled step. It numbers the evidence written meanwhile.
-    pub fn dispatching(&mut self, attempt: Option<u64>) {
+    pub fn dispatching(&mut self, attempt: Option<(u64, PollMode)>) {
         self.dispatch = attempt;
     }
 
@@ -705,9 +706,9 @@ impl Trace {
         }
         // Taken, not read: a built-in that is not polled sets nothing, and
         // neither does the caller of this step.
-        if let Some(attempts) = self.dispatch.take() {
+        if let Some((attempts, mode)) = self.dispatch.take() {
             fields["attempts"] = attempts.into();
-            fields["poll"] = "within".into();
+            fields["poll"] = mode.as_str().into();
         }
         events.emit("step_finished", fields);
     }
@@ -868,7 +869,7 @@ impl Trace {
             "file": self.file, "scenario": self.scenario, "step": step,
             "group": group, "resource": resource, "kind": kind,
         });
-        if let Some(attempt) = self.dispatch {
+        if let Some((attempt, _)) = self.dispatch {
             fields["attempt"] = attempt.into();
         }
         if let Some(title) = title {
@@ -977,7 +978,7 @@ impl Trace {
         warnings
     }
 
-    /// One `not_yet` of an eventual assertion; `n` counts from 1.
+    /// A `not_yet` of an eventual assertion, or the miss of a held one.
     pub fn attempt(&self, n: u64, message: &str) {
         let Some(step) = self.open.last() else {
             return;

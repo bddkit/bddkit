@@ -1,3 +1,4 @@
+mod arming;
 pub(crate) mod call_graph;
 mod templates;
 pub(crate) use templates::{check_rows, check_template_body};
@@ -37,7 +38,9 @@ struct SelectedStep {
 
 /// Matches every step of every file before the first request. Returns ALL
 /// problems at once — a run that fails midway due to a typo costs more
-/// than a full check that takes milliseconds.
+/// than a full check that takes milliseconds. One exception: a file with
+/// another problem is not checked for `hold` armed with `within` (`arming`),
+/// which follows calls and needs every one to resolve.
 pub fn check(features: &[&LoadedFeature], reg: &Registry, filter: &TagFilter) -> Vec<Problem> {
     check_reaching(features, reg, filter).0
 }
@@ -88,6 +91,12 @@ pub fn check_reaching(
         }
     }
     templates::settle(reg, &mut reached, &mut validated, &mut problems);
+    let clean: Vec<&LoadedFeature> = features
+        .iter()
+        .copied()
+        .filter(|lf| !problems.iter().any(|p| p.file == lf.path))
+        .collect();
+    problems.extend(arming::check(&clean, reg, filter));
     (problems, reached)
 }
 

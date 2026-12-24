@@ -409,7 +409,7 @@ pub struct DispatchRequest<'a> {
     /// The file's variables, for a step whose spec says `wants_vars`; `{}`
     /// for every other step.
     pub vars: BTreeMap<String, VarJson>,
-    /// 1-based within the current eventual assertion; `1` for a step that is
+    /// 1-based within the current eventual or held assertion; `1` for a step that is
     /// not polled.
     pub attempt: u64,
     /// The absolute directory of the file the step is written in: the feature

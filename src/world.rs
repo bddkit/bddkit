@@ -1,5 +1,6 @@
 use crate::artifacts::Artifacts;
 use crate::options::{Options, OptionsLayer};
+use crate::polling::PollMode;
 use crate::privacy::Redactor;
 use crate::unique::Generator;
 use crate::vars::VarStack;
@@ -61,7 +62,7 @@ pub struct World {
     pub debug: bool,
     pub generator: Arc<Generator>,
     pub options: Options,
-    pending_options: Option<OptionsLayer>,
+    pending_options: Option<(PollMode, OptionsLayer)>,
     /// Scenario state: which instance of each plugin group is selected.
     pub plugins: crate::plugin::PluginState,
     /// Per feature file, like `vars`: `reset_scenario` does not touch it.
@@ -131,11 +132,11 @@ impl World {
         self.workspace.dir()
     }
 
-    pub fn arm_options(&mut self, layer: OptionsLayer) {
-        self.pending_options = Some(layer);
+    pub fn arm_options(&mut self, mode: PollMode, layer: OptionsLayer) {
+        self.pending_options = Some((mode, layer));
     }
 
-    pub fn take_options(&mut self) -> Option<OptionsLayer> {
+    pub fn take_options(&mut self) -> Option<(PollMode, OptionsLayer)> {
         self.pending_options.take()
     }
 

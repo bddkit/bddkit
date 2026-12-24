@@ -4,13 +4,14 @@ use crate::feature::{ExpandedStep, LoadedFeature, ScenarioRef};
 use crate::options::Options;
 use crate::plugin::abi::{DispatchRequest, OptionsJson, Status};
 use crate::plugin::library::Hook;
-use crate::polling::{AttemptError, Polling};
+use crate::polling::{PollMode, Polling};
 use crate::report::render_file;
 use crate::report::{FileResult, ScenarioResult, StepResult, StepStatus};
 use crate::steps::{Args, OptionsSource, Registry, StepId, StepKind, StepTarget, dispatch};
 mod end_hooks;
 mod include_load;
 use include_load::{LoadedInclude, load_if_include};
+mod builtin_step;
 mod include_call;
 mod plugin_step;
 mod prepare;
@@ -173,7 +174,7 @@ async fn run_step(
             let Some(args) = args else {
                 unreachable!("resolve interpolates every step but an include");
             };
-            run_builtin(world, reg, step, id, kind, &args).await
+            builtin_step::run(world, reg, step, id, kind, &args).await
         }
         StepTarget::Macro(index) => {
             let Some(args) = args else {
@@ -204,52 +205,6 @@ async fn run_step(
                 assertion: matches!(kind, StepKind::Assertion { .. }),
             };
             plugin_step::run(world, reg, step, source, target, &args).await
-        }
-    }
-}
-
-/// A built-in step. An assertion with an armed eventual-assertion modifier is
-/// retried until it passes or the polling runs out.
-async fn run_builtin(
-    world: &mut World,
-    reg: &Registry,
-    step: &ExpandedStep,
-    id: StepId,
-    kind: StepKind,
-    args: &Args,
-) -> Result<(), StepError> {
-    match kind {
-        StepKind::Action => dispatch(world, id, args)
-            .await
-            .map_err(AttemptError::into_error),
-        StepKind::Assertion {
-            source: source_kind,
-            ..
-        } => {
-            let Some(layer) = world.take_options() else {
-                return dispatch(world, id, args)
-                    .await
-                    .map_err(AttemptError::into_error);
-            };
-            let base = match source_kind {
-                OptionsSource::Global => world.options.clone(),
-            };
-            let effective = base.apply(&layer).map_err(StepError::input)?;
-            let shown = reg.display_text(&step.text, &world.redactor);
-            let mut polling = Polling::new(&shown, &effective.polling);
-            let mut attempt = 0;
-            loop {
-                world.trace.dispatching(Some(attempt + 1));
-                match dispatch(world, id, args).await {
-                    Ok(()) => return Ok(()),
-                    Err(AttemptError::Fatal(error)) => return Err(error),
-                    Err(AttemptError::NotYet(error)) => {
-                        world.trace.attempt(attempt + 1, &error.message);
-                        polling.after_not_yet(&error).await?;
-                        attempt += 1;
-                    }
-                }
-            }
         }
     }
 }
@@ -1261,6 +1216,7 @@ mod tests {
         let reg = echo_registry(&plugins, None);
         let (mut world, _) = echo_world(plugins);
         world.arm_options(
+            PollMode::Within,
             serde_yaml_ng::from_str("polling:\n  timeout_secs: 5\n  interval_ms: 1\n")
                 .expect("the layer parses"),
         );
@@ -1285,6 +1241,7 @@ mod tests {
         let reg = echo_registry(&plugins, None);
         let (mut world, _) = echo_world(plugins);
         world.arm_options(
+            PollMode::Within,
             serde_yaml_ng::from_str("polling:\n  timeout_secs: 5\n  interval_ms: 1\n")
                 .expect("the layer parses"),
         );
@@ -1567,6 +1524,8 @@ Feature: macro
     }
 
     mod eventual {
+        mod hold;
+
         use super::*;
         use tokio::time::Instant;
 

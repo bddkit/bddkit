@@ -315,6 +315,13 @@ pub fn print_output(items: &[Out], redactor: &Redactor) {
     eprintln!("{}", redactor.mask(&lines.join("\n")));
 }
 
+/// Registers what a passing reply's variables reveal, without publishing them.
+pub fn register_vars(redactor: &Redactor, result: &DispatchResult) {
+    for (name, value) in result.vars.iter().chain(&result.global_vars) {
+        redactor.variable(name, value);
+    }
+}
+
 /// Publishes a passing reply's variables: `vars` into the current frame, then
 /// `global_vars` like `set variable … global`. A name in both ends as
 /// `global_vars` says, so `vars` skips it: a frame value would shadow the

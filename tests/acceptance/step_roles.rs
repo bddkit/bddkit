@@ -271,6 +271,70 @@ fn a_step_that_was_not_polled_has_no_attempts() {
 }
 
 #[test]
+fn a_held_step_reports_its_attempts_and_hold() {
+    let stream = scenario(
+        "held",
+        "    Given set variable \"a\" to \"1\"\n    When I expect the next assertion to hold for \"1\" seconds, checking every \"400\" milliseconds\n    Then variable \"a\" should be equal to \"1\"\n",
+    );
+
+    let (attempts, poll) = polled(&stream, "variable \"a\" should be equal to \"1\"");
+    assert_eq!(poll, json!("hold"), "{stream:?}");
+    assert!(attempts.as_u64().is_some_and(|n| n > 1), "{attempts}");
+}
+
+#[test]
+fn a_held_miss_keeps_its_class_and_writes_one_attempt() {
+    for (name, miss, class) in [
+        ("not-yet", r#"{"status":"not_yet"}"#, "assertion"),
+        ("fatal", r#"{"status":"fatal"}"#, "plugin"),
+        (
+            "classed",
+            r#"{"status":"fatal","class":"transport"}"#,
+            "transport",
+        ),
+    ] {
+        let feature = format!(
+            "Feature: f\n  Scenario: s\n    When I expect the next assertion to hold for \"1\" seconds\n    Then the echo answers by attempt:\n      \"\"\"\n      [{{\"status\":\"passed\"}},{miss}]\n      \"\"\"\n"
+        );
+        let cfg = write_evidence_project(&format!("held-{name}"), &[("f.feature", &feature)], None);
+        let stream = run_with_events(&cfg, &["--evidence"]).1;
+
+        let finished = step(&stream, "the echo answers by attempt:").1;
+        assert_eq!(finished["kind"], class, "{name}: {finished}");
+        let attempts = of_type(&stream, "attempt");
+        assert_eq!(attempts.len(), 1, "{name}: {attempts:?}");
+        assert_eq!(attempts[0]["n"], 2, "{name}: {attempts:?}");
+    }
+}
+
+#[test]
+fn a_prefix_armed_in_a_template_against_another_is_exit_2() {
+    let cfg = write_events_project(
+        "held-template",
+        &[(
+            "f.feature",
+            "Feature: f\n  Scenario: s\n    Given I expect the next assertion to hold for \"1\" seconds\n    When I arm it\n",
+        )],
+        None,
+    );
+    let templates = cfg.with_file_name("steps");
+    std::fs::create_dir_all(&templates).expect("mkdir");
+    std::fs::write(
+        templates.join("arm.feature"),
+        "Feature: t\n  @step\n  Scenario: I arm it\n    Given I expect the next assertion to pass within \"1\" seconds\n",
+    )
+    .expect("write template");
+    let mut config = std::fs::read_to_string(&cfg).expect("read config");
+    config.push_str("templates: [steps]\n");
+    std::fs::write(&cfg, config).expect("write config");
+
+    let out = run_with_events(&cfg, &[]).0;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("arm.feature:4"), "{stderr}");
+}
+
+#[test]
 fn a_polled_step_that_fails_before_its_first_attempt_has_no_attempts() {
     // One second cannot hold the configured interval of three: the assertion
     // consumes the modifier and fails before it is tried.

@@ -31,8 +31,10 @@ cargo build
 | `features/templates.feature` | a secret exported by a step template is `***` in the caller's console output, a `templates` folder inside `paths` is exit 2, a secret cell of a template run on its own is `***` in the row name and the failure, and a failure inside nested templates ends with one `(template <file>:<line>)` per call, innermost first, in the console and JUnit |
 | `features/interrupt.feature` | one SIGINT leaves no process of a plugin alive: when a later step asks for a new instance during the cleanup, and when the signal arrives during the file-end cleanup |
 | `features/dates.feature` | a suite that uses every date function passes |
+| `features/hold.feature` | a held assertion fails a run whose state appears late |
 | `features/list.feature` | `bddkit list`: the rows it prints, that a config secret in a scenario name is masked, the exit 2 error object, and that a file that does not parse is listed with its error while `run` over it stays exit 2 |
 | `fixtures/interrupt/` | a project whose `stubborn` process ignores SIGTERM, and `interrupt.sh`, which runs one of its features, interrupts the run, and prints the exit code and the number of processes left behind (it kills them) |
+| `fixtures/hold/` | a project whose process prints after a second what a held assertion says it never prints |
 | `fixtures/dates/` | a project with one scenario over the date functions, built-in steps only |
 | `fixtures/templates/` | a project whose test calls a template that exports a secret, then fails on purpose, a template with a secret `Examples` cell that fails when run on its own, two nested templates whose inner step fails, and a template with an unmet `@requires`; its `templates` folder is outside `paths` |
 | `fixtures/examples_tags/` | an outline with two `Examples:` blocks, one tagged, and the jq filter that prints each started scenario with its tags |
