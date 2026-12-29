@@ -9,6 +9,7 @@ use crate::report::render_file;
 use crate::report::{FileResult, ScenarioResult, StepResult, StepStatus};
 use crate::steps::{Args, OptionsSource, Registry, StepId, StepKind, StepTarget, dispatch};
 mod end_hooks;
+mod failure_context;
 mod include_load;
 use include_load::{LoadedInclude, load_if_include};
 mod builtin_step;
@@ -26,6 +27,7 @@ use crate::unique::Generator;
 use crate::world::World;
 use anyhow::Result;
 use end_hooks::reset_failure;
+use failure_context::failure_contexts;
 use results::{file_result, panicked_file, report_tags};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -601,35 +603,6 @@ impl RunContext {
     }
 }
 
-/// What the plugins add to a failing step's dump: the context of every handle
-/// the scenario dispatched to, in first-use order. The failing reply's own
-/// handle is left out when the reply already showed something in the dump, and
-/// asked like any other when it showed nothing (an assertion that sent no
-/// request). Called here, once, with the innermost step's error, so a macro or
-/// an include shows each context once.
-async fn failure_contexts(world: &World, ctx: &RunContext, error: &StepError) -> Vec<String> {
-    // An interrupt's cleanup may already have dropped the handles.
-    let Some(plugins) = ctx.plugins.clone().filter(|_| !ctx.interrupted()) else {
-        return Vec::new();
-    };
-    let covered = error.handle.filter(|_| !error.diagnostics.is_empty());
-    let handles: Vec<_> = world
-        .plugins
-        .scenario_handles()
-        .iter()
-        .copied()
-        .filter(|handle| Some(*handle) != covered)
-        .collect();
-    if handles.is_empty() {
-        return Vec::new();
-    }
-    let Ok(replies) = tokio::task::spawn_blocking(move || plugins.failure_contexts(&handles)).await
-    else {
-        return vec!["failure context unavailable: the plugin task failed".to_string()];
-    };
-    crate::plugin::reply::context_dumps(replies, &world.redactor)
-}
-
 /// Runs one feature file. The variable frame is shared for the file; HTTP
 /// state is recreated for each scenario; the Background reruns before each
 /// one. Arguments are owned (`Arc`), not borrowed: a file is one `tokio`
@@ -841,7 +814,7 @@ async fn run_scenario_steps(
 /// The failure text of a step: its error, the diagnostics the reply carried
 /// and the plugins' own context, all masked.
 async fn step_failure_text(
-    world: &World,
+    world: &mut World,
     ctx: &RunContext,
     step: &ExpandedStep,
     e: &StepError,

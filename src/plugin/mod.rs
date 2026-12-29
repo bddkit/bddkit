@@ -1,4 +1,5 @@
 pub mod abi;
+pub mod failure_context;
 pub mod install;
 mod instances;
 pub mod library;
@@ -487,30 +488,6 @@ impl Plugins {
     /// scenarios are sequential.
     pub fn is_per_worker(&self, lib: usize) -> bool {
         self.libs[lib].manifest.concurrency == abi::Concurrency::PerWorker
-    }
-
-    /// What each named handle's plugin adds to a failure dump, in the order
-    /// given: the plugin's name and its raw reply, or why there is none. A
-    /// plugin that exports no `bddkit_failure_context` is skipped without a
-    /// word. The reply is parsed by the caller (`reply::context_dumps`), which
-    /// holds the redactor.
-    pub fn failure_contexts(
-        &self,
-        handles: &[(usize, u64)],
-    ) -> Vec<(String, Result<String, String>)> {
-        handles
-            .iter()
-            .filter_map(|(lib, handle)| {
-                let library = &self.libs[*lib];
-                let reply = library.failure_context(*handle)?;
-                // The anyhow text names the call and the plugin and holds no
-                // reply, but the line is stable and quotes nothing.
-                Some((
-                    library.name.clone(),
-                    reply.map_err(|_| "it returned nothing".to_string()),
-                ))
-            })
-            .collect()
     }
 }
 

@@ -15,6 +15,7 @@ mod artifacts;
 mod cli_surfaces;
 #[path = "../common/mod.rs"]
 mod common;
+mod context_evidence;
 mod diagnostics;
 mod dispatch_keys;
 mod end_hooks;

@@ -71,7 +71,7 @@ pub extern "C" fn bddkit_abi_version() -> u32 {
     std::env::var("BDDKIT_ECHO_FIXTURE_ABI")
         .ok()
         .and_then(|abi| abi.parse().ok())
-        .unwrap_or(7)
+        .unwrap_or(8)
 }
 
 #[unsafe(no_mangle)]
@@ -588,7 +588,8 @@ pub extern "C" fn bddkit_reset_scenario(handle: u64) -> *mut c_char {
 /// What this instance adds to a failure dump. `BDDKIT_ECHO_FIXTURE_CONTEXT`
 /// (set on the CHILD by a test) picks a bad reply instead: `panic`, `null`,
 /// `malformed` (valid JSON of the wrong shape, still declaring a secret),
-/// `empty` (no diagnostics), `error` (an envelope that says it failed).
+/// `empty` (no diagnostics), `error` (an envelope that says it failed),
+/// `flagged` (diagnostics marked `evidence`, one without the mark).
 #[unsafe(no_mangle)]
 pub extern "C" fn bddkit_failure_context(handle: u64) -> *mut c_char {
     let mode = std::env::var("BDDKIT_ECHO_FIXTURE_CONTEXT").unwrap_or_default();
@@ -607,6 +608,19 @@ pub extern "C" fn bddkit_failure_context(handle: u64) -> *mut c_char {
                 .to_string(),
             "empty" => r#"{"diagnostics":[]}"#.to_string(),
             "error" => r#"{"ok":false,"error":"the echo context refused context-error-secret","secrets":["context-error-secret"]}"#.to_string(),
+            "flagged" => {
+                let file = std::env::temp_dir()
+                    .join(format!("bddkit-echo-context-{}-{handle}.png", std::process::id()));
+                std::fs::write(&file, "png").expect("write the context file");
+                serde_json::json!({"secrets": [format!("ctx-secret-{prefix}")], "diagnostics": [
+                    {"title": "flagged", "kind": "text", "evidence": true,
+                     "content": format!("{prefix} holds ctx-secret-p- and ctx-secret-o-")},
+                    {"title": "unflagged", "kind": "text", "content": "console only"},
+                    {"title": "relative", "kind": "image", "path": "shot.png", "evidence": true},
+                    {"title": "file", "kind": "image", "path": file, "evidence": true},
+                ]})
+                .to_string()
+            }
             _ => serde_json::json!({"diagnostics": [
                 {"title": "echo context", "kind": "text", "content": format!("context of {prefix}")},
                 {"title": "echo context json", "kind": "json",

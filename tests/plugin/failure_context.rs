@@ -2,7 +2,7 @@ use super::{ECHO_GROUP, answers, macro_project, project, read_stream, run, run_w
 
 // ---- bddkit_failure_context ------------------------------------------------
 
-const TWO_ECHOES: &str = "  echo:\n    main:\n      prefix: \"p-\"\n    other:\n      prefix: \"o-\"\ndefault_echo: main\n";
+pub(super) const TWO_ECHOES: &str = "  echo:\n    main:\n      prefix: \"p-\"\n    other:\n      prefix: \"o-\"\ndefault_echo: main\n";
 
 /// A failing core step: no plugin replied, so the whole dump is contexts.
 const CORE_FAILS: &str = "    Then variable \"seen\" should be equal to \"never\"\n";

@@ -12,7 +12,7 @@
 
 ## Only releases the host can load are installed
 
-The plugin ABI is checked at load against the range the host loads (`ABI_MIN` to `ABI_VERSION`), so a release built for an ABI outside it would be refused on every run. Each release says which ABI it targets in an asset `bddkit-plugin.json`, `{"abi": 7}` (see Publishing a plugin).
+The plugin ABI is checked at load against the range the host loads (`ABI_MIN` to `ABI_VERSION`), so a release built for an ABI outside it would be refused on every run. Each release says which ABI it targets in an asset `bddkit-plugin.json`, `{"abi": 8}` (see Publishing a plugin).
 
 `install <name>` and `install owner/repo` (when the index lists that repository) take the release listed under the highest ABI inside the host's range in the index's `abi` map (`"7": 0.2.0`). If the map has none, they refuse and name the ABIs it does list. Only newer ones mean a newer bddkit is needed (`bddkit upgrade`); only older ones mean the plugin is not updated for this bddkit yet.
 

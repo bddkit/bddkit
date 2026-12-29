@@ -40,12 +40,12 @@ fn an_abi_min_plugin_still_loads() {
 #[test]
 fn a_plugin_newer_than_the_host_is_refused() {
     let feature = "Feature: f\n  Scenario: s\n    When I echo \"x\" as \"y\"\n";
-    let dir = project("abi8-refused", feature, ECHO_GROUP);
-    let out = run_with(&dir, &[], &[("BDDKIT_ECHO_FIXTURE_ABI", "8")]);
+    let dir = project("abi9-refused", feature, ECHO_GROUP);
+    let out = run_with(&dir, &[], &[("BDDKIT_ECHO_FIXTURE_ABI", "9")]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.contains("ABI version 8") && stderr.contains("upgrade bddkit"),
+        stderr.contains("ABI version 9") && stderr.contains("upgrade bddkit"),
         "{stderr}"
     );
 }

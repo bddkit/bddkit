@@ -5,6 +5,7 @@ paths:
   - "src/vars.rs"
   - "src/report/**"
   - "src/events.rs"
+  - "src/events/*.rs"
   - "src/doctor.rs"
   - "src/config.rs"
   - "src/config/*.rs"
