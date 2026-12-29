@@ -14,6 +14,7 @@ Request:
   "debug": false,
   "options": { "polling": { "timeout_secs": 30, "interval_ms": 100 } },
   "evidence": false,
+  "context_evidence": false,
   "vars": {},
   "instance": "backups",
   "attempt": 1,
@@ -30,6 +31,7 @@ All twelve keys are always present; `docstring` and `table` are `null` when the 
 - `workspace_dir`: the working directory of the feature file this call belongs to, for files the run produces rather than evidence about a failure. Unlike `artifacts_dir`, the host has already created it. It is the same directory for every dispatch in one feature file and a different one in every other file, so a plugin can accept a bare file name from a tester without two files colliding on it. It is shared with the host's own steps, so a file written by one and read by the other needs no path in the feature text. Nothing deletes it: a failed run's files stay inspectable.
 - `debug`: true while the scenario is inside `I am in debug mode`. It resets at the scenario boundary.
 - `evidence`: true when this step's evidence may be kept: always under `bddkit run --events <path> --evidence` (`all`), for a marked step under `--evidence=marked`, and for every step under `--evidence=failures`, where it is held and written only if the scenario fails (a file the plugin wrote, or the host's copy of one named outside the artifact root, stays on disk either way). A plugin may therefore attach a screenshot or a response that nobody would read otherwise. When it is false, a `passed` reply's diagnostics are dropped, and producing them is wasted work. Sent on every attempt of a polled assertion.
+- `context_evidence`: always equal to `evidence`. What matters is that the key is there: the host then writes a [failure context](failure-context.md) diagnostic marked `evidence` into the event stream, so a plugin need not attach costly evidence to every `not_yet` and can give it once, when the step has failed. A host that sends no such key writes none.
 - `vars`: the variables visible to a `wants_vars` step (`{}` for any other), taken again on every dispatch (so on each attempt of a polled step), `{name: {"value": string|null, "secret": bool}}`. The nearest definition of a name wins (a macro frame over the frames below it, those over the file's globals); inside an `I include`d scenario only that scenario's own variables are visible. `value` is `null` for a variable holding `<<null>>`. `secret` is true when the name contains a privacy word (by default only `secret`), the value is already in the file's secret set, or the variable was bound from a `{name:secret}` macro parameter, so a plugin can keep it out of what it prints. Under `--reveal` (`privacy.reveal`) it is false for everything. Example: `"vars": {"token": {"value": "abc", "secret": true}, "city": {"value": "Riga", "secret": false}}`.
 - `attempt`: 1-based within the current eventual or held assertion: `1` on the first dispatch of a polled step, `2` on the next, and `1` for a step that is not polled.
 - `source_dir`: the absolute directory of the file the step is written in, as for `bddkit_validate_step`. Resolve a relative path a tester wrote against it.
