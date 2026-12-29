@@ -190,6 +190,7 @@ async fn plugin_attempt(
         debug: world.debug,
         options: OptionsJson::from(&retry.effective),
         evidence: world.trace.evidence_on(),
+        context_evidence: world.trace.evidence_on(),
         vars: if call.wants_vars {
             crate::plugin::request_vars(&world.vars, &world.redactor)
         } else {

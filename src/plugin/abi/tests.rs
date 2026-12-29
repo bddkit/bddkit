@@ -184,6 +184,7 @@ fn a_dispatch_request_serialises_the_documented_keys() {
         debug: false,
         options: OptionsJson::from(&crate::options::Options::default()),
         evidence: true,
+        context_evidence: true,
         vars: BTreeMap::new(),
         attempt: 1,
         source_dir: "/suite".into(),
@@ -206,6 +207,7 @@ fn a_dispatch_request_serialises_the_documented_keys() {
         "attempt",
         "source_dir",
         "evidence",
+        "context_evidence",
         "vars",
     ];
     expected.sort_unstable();

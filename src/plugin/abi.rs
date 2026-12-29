@@ -50,7 +50,10 @@ use std::sync::LazyLock;
 /// `url` and `started_at_unix_ms`, and the kind `video` (#358).
 ///
 /// 7: a step spec's `utility` (#377).
-pub const ABI_VERSION: u32 = 7;
+///
+/// 8: the request's `context_evidence` and, in a failure context, a
+/// diagnostic's `evidence` (bddkit/bddkit-browser#79).
+pub const ABI_VERSION: u32 = 8;
 
 /// The oldest ABI generation this host still loads.
 pub const ABI_MIN: u32 = 3;
@@ -406,6 +409,10 @@ pub struct DispatchRequest<'a> {
     /// plugin may attach a screenshot nobody would read otherwise. Sent on
     /// every attempt of a polled assertion.
     pub evidence: bool,
+    /// Equal to `evidence`. Its presence tells the plugin that a failure
+    /// context diagnostic marked `evidence` reaches the event stream, so the
+    /// plugin need not attach that evidence to every `not_yet`.
+    pub context_evidence: bool,
     /// The file's variables, for a step whose spec says `wants_vars`; `{}`
     /// for every other step.
     pub vars: BTreeMap<String, VarJson>,
@@ -472,6 +479,10 @@ pub struct Diagnostic {
     /// False: evidence only, never in the console dump.
     #[serde(default)]
     pub in_dump: Option<bool>,
+    /// True, in a failure context reply only: also an `evidence` event of the
+    /// failed step. Kept as JSON like `url`, for the same reason.
+    #[serde(default)]
+    pub evidence: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

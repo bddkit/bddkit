@@ -6,6 +6,24 @@ use super::{
 };
 
 impl Trace {
+    /// Runs `emit` with the scenario's first failed step as the step in
+    /// flight, for evidence read after its `step_finished`. `own`: the
+    /// evidence comes from the handle that step dispatched to, so it carries
+    /// the number of the last dispatch.
+    pub fn after_failure(&mut self, own: bool, emit: impl FnOnce(&Self)) {
+        let Some((step, mode, dispatch)) = self.failed.filter(|(_, mode, _)| *mode != Mode::Off)
+        else {
+            return;
+        };
+        self.open.push(step);
+        self.modes.push(mode);
+        self.dispatch = dispatch.filter(|_| own);
+        emit(self);
+        self.open.pop();
+        self.modes.pop();
+        self.dispatch = None;
+    }
+
     /// Masked text as the stream carries it: itself when short, else a file
     /// reference. A file that cannot be written leaves the head of the text
     /// inline, marked, rather than a long body in the event.

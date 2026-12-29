@@ -227,6 +227,9 @@ pub(crate) fn micros(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
+/// A step's number, its mode and its last dispatch.
+type FailedStep = (usize, Mode, Option<(u64, PollMode)>);
+
 /// What happens to the evidence of the step in flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -283,6 +286,9 @@ pub struct Trace {
     /// The number of the dispatch in flight, `None` for a step that is not
     /// polled. At `step_finished` it is how many attempts the step took.
     dispatch: Option<(u64, PollMode)>,
+    /// The scenario's first failed step, which is the innermost one, with its
+    /// mode and last dispatch: what evidence read after it belongs to.
+    failed: Option<FailedStep>,
     /// Steps started in the scenario, and how many of them were live or deferred.
     started: usize,
     live: usize,
@@ -310,6 +316,7 @@ impl Trace {
             tagged: false,
             held: Mutex::default(),
             dispatch: None,
+            failed: None,
             started: 0,
             live: 0,
             deferred: 0,
@@ -481,6 +488,7 @@ impl Trace {
         self.steps = 0;
         self.open.clear();
         self.modes.clear();
+        self.failed = None;
         self.marked = false;
         self.tagged = lf
             .effective_tags(sc, ex.examples_line)
@@ -695,7 +703,10 @@ impl Trace {
     ) {
         let Some(events) = &self.events else { return };
         let Some(step) = self.open.pop() else { return };
-        self.modes.pop();
+        let mode = self.modes.pop().unwrap_or(Mode::Off);
+        if failed.is_some() {
+            self.failed.get_or_insert((step, mode, self.dispatch));
+        }
         let mut fields = json!({
             "file": self.file, "scenario": self.scenario, "step": step,
             "status": if failed.is_none() { "passed" } else { "failed" },

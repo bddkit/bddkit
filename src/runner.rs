@@ -814,7 +814,7 @@ async fn run_scenario_steps(
 /// The failure text of a step: its error, the diagnostics the reply carried
 /// and the plugins' own context, all masked.
 async fn step_failure_text(
-    world: &World,
+    world: &mut World,
     ctx: &RunContext,
     step: &ExpandedStep,
     e: &StepError,
