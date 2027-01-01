@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.4](https://github.com/bddkit/bddkit/compare/v0.8.3...v0.8.4) - 2027-01-01
+
+### Added
+
+- emit evidence from a plugin's failure context
+
+### Other
+
+- update the plugin index's ABI map
+- describe evidence from a failure context, ABI 8
+- move the evidence emitters and the failure context into submodules
+- update the plugin index's ABI map
+
 ## [0.8.3](https://github.com/bddkit/bddkit/compare/v0.8.2...v0.8.3) - 2026-12-24
 
 ### Added
